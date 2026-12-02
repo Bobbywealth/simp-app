@@ -173,6 +173,70 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
   }
 });
 
+// Email delivery is not live yet, so staff can manually confirm a tester's email.
+adminRouter.post(
+  '/admin/users/:id/verify-email',
+  requireRole('ADMIN', 'SUPER_ADMIN'),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { reason } = z
+        .object({
+          reason: z.string().trim().min(3).max(500),
+        })
+        .parse(req.body);
+
+      const target = await prisma.user.findUnique({
+        where: { id: req.params.id },
+        select: {
+          id: true,
+          emailVerified: true,
+          status: true,
+          role: true,
+        },
+      });
+
+      if (!target) {
+        throw new AppError('user_not_found', 404, 'User not found.');
+      }
+      if (target.status === 'DELETED') {
+        throw new AppError('deleted_account', 409, 'Deleted accounts cannot be verified.');
+      }
+      if (target.role === 'SUPER_ADMIN' && req.userRole !== 'SUPER_ADMIN') {
+        throw new AppError('insufficient_role', 403, 'Only a Super Admin can moderate this account.');
+      }
+
+      if (target.emailVerified) {
+        res.json({ ok: true, alreadyVerified: true });
+        return;
+      }
+
+      // Audit via the WARN action + metadata.operation, the same pattern the
+      // role-change endpoint uses (no enum migration needed).
+      await prisma.$transaction([
+        prisma.user.update({
+          where: { id: target.id },
+          data: { emailVerified: true, emailVerifiedAt: new Date() },
+        }),
+        prisma.moderationAction.create({
+          data: {
+            moderatorId: req.userId!,
+            targetUserId: target.id,
+            targetFingerprint: fingerprint(target.id),
+            action: 'WARN',
+            reason,
+            metadata: { operation: 'EMAIL_VERIFIED_BY_ADMIN' },
+          },
+        }),
+      ]);
+
+      invalidateUserAuthCache(target.id);
+      res.json({ ok: true, alreadyVerified: false });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
 adminRouter.patch('/admin/users/:id/role', requireRole('SUPER_ADMIN'), async (req: AuthedRequest, res, next) => {
   try {
     const { role, reason } = z

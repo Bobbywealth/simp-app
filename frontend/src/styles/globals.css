@@ -242,3 +242,432 @@
 .simp-admin-console .admin-user-grid > div:last-child { grid-column: 1 / -1; }
 .simp-admin-console p { overflow-wrap: anywhere; }
 .simp-demo-banner { padding: 12px 24px; border-bottom: 1px solid #d5b77d33; background: #d5b77d0c; color: #e0c797; font-size: 12px; line-height: 1.6; }
+
+/* ---- Admin console light theme (scoped to .simp-admin-console) ---- */
+/* Light SIMP admin theme. All rules remain scoped to the admin console. */
+.simp-admin-console,
+.simp-admin-console.text-white,
+.simp-admin-console.bg-ink-950,
+.simp-admin-console.bg-ink-radial {
+  background: #f6f7f9;
+  color: #0f172a;
+  color-scheme: light;
+}
+
+.simp-admin-console .bg-ink-950 {
+  background: #f6f7f9;
+  color: #0f172a;
+}
+
+.simp-admin-console .bg-ink-radial {
+  background: #f6f7f9;
+  background-image: none;
+}
+
+/* Text */
+.simp-admin-console .text-white,
+.simp-admin-console .text-ink-950 {
+  color: #0f172a;
+}
+
+.simp-admin-console .text-white\/35,
+.simp-admin-console .text-white\/40,
+.simp-admin-console .text-white\/45,
+.simp-admin-console .text-white\/50 {
+  color: #64748b;
+}
+
+.simp-admin-console .text-white\/55,
+.simp-admin-console .text-white\/60,
+.simp-admin-console .text-white\/65,
+.simp-admin-console .text-white\/70 {
+  color: #475569;
+}
+
+.simp-admin-console .text-gold-100,
+.simp-admin-console .text-gold-200,
+.simp-admin-console .text-gold-300,
+.simp-admin-console .text-gold-300\/80 {
+  color: #8a6430;
+}
+
+.simp-admin-console .hover\:text-gold-200:hover,
+.simp-admin-console .hover\:text-gold-300:hover {
+  color: #8a6430;
+}
+
+.simp-admin-console .hover\:text-white:hover {
+  color: #0f172a;
+}
+
+/* Status text */
+.simp-admin-console .text-red-100,
+.simp-admin-console .text-red-200,
+.simp-admin-console .text-red-300 {
+  color: #b91c1c;
+}
+
+.simp-admin-console .text-emerald-200,
+.simp-admin-console .text-emerald-300 {
+  color: #047857;
+}
+
+.simp-admin-console .text-amber-200 {
+  color: #92400e;
+}
+
+.simp-admin-console .text-green-300 {
+  color: #166534;
+}
+
+/* Borders */
+.simp-admin-console .border-white\/\[0\.06\],
+.simp-admin-console .border-white\/\[0\.08\],
+.simp-admin-console .border-white\/10,
+.simp-admin-console .border-white\/15 {
+  border-color: #e5e7eb;
+}
+
+.simp-admin-console .border-red-400\/25,
+.simp-admin-console .border-red-400\/30 {
+  border-color: #fecaca;
+}
+
+.simp-admin-console .border-gold-400\/40 {
+  border-color: #b88d4f;
+}
+
+/* Surfaces */
+.simp-admin-console .bg-black\/20 {
+  background-color: #f8fafc;
+}
+
+.simp-admin-console .bg-black\/30,
+.simp-admin-console .bg-black\/40 {
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
+}
+
+.simp-admin-console .bg-black\/35 {
+  background-color: #ffffff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.055);
+}
+
+.simp-admin-console .bg-white\/\[0\.03\],
+.simp-admin-console .bg-white\/\[0\.04\] {
+  background-color: #f8fafc;
+}
+
+.simp-admin-console .bg-gold-400\/\[0\.04\] {
+  background-color: #fbf8f2;
+}
+
+.simp-admin-console .bg-gold-400\/15 {
+  background-color: #f3eadb;
+}
+
+.simp-admin-console .bg-red-500\/10 {
+  background-color: #fef2f2;
+}
+
+.simp-admin-console .bg-emerald-500\/20 {
+  background-color: #d1fae5;
+}
+
+.simp-admin-console .backdrop-blur-sm {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Shared admin components */
+.simp-admin-console .admin-panel {
+  padding: 24px;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 18px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.055);
+}
+
+.simp-admin-console .admin-record {
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.simp-admin-console .admin-secondary {
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  box-shadow: none;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.simp-admin-console .admin-secondary:hover:not(:disabled) {
+  color: #8a6430;
+  background: #fbf8f2;
+  border-color: #b88d4f;
+}
+
+.simp-admin-console .admin-secondary:disabled {
+  color: #64748b;
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.simp-admin-console .admin-eyebrow {
+  color: #8a6430;
+}
+
+.simp-admin-console .admin-error {
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.simp-admin-console .display-heading {
+  color: #0f172a;
+}
+
+/* Form controls */
+.simp-admin-console input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.simp-admin-console select,
+.simp-admin-console textarea,
+.simp-admin-console .input-luxe {
+  color: #0f172a;
+  background-color: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.simp-admin-console input::placeholder,
+.simp-admin-console textarea::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+.simp-admin-console input:focus,
+.simp-admin-console select:focus,
+.simp-admin-console textarea:focus,
+.simp-admin-console .input-luxe:focus {
+  color: #0f172a;
+  background-color: #ffffff;
+  border-color: #b88d4f;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(184, 141, 79, 0.22);
+}
+
+.simp-admin-console input:disabled,
+.simp-admin-console select:disabled,
+.simp-admin-console textarea:disabled {
+  color: #64748b;
+  background-color: #f1f5f9;
+  cursor: not-allowed;
+}
+
+.simp-admin-console input[type="checkbox"],
+.simp-admin-console input[type="radio"],
+.simp-admin-console input[type="range"] {
+  accent-color: #b88d4f;
+}
+
+.simp-admin-console select option,
+.simp-admin-console option {
+  color: #0f172a;
+  background: #ffffff;
+}
+
+/* Buttons */
+.simp-admin-console .btn-gold {
+  color: #ffffff;
+  background-color: #b88d4f;
+  background-image: none;
+  border: 1px solid #b88d4f;
+  box-shadow: 0 6px 16px rgba(150, 112, 60, 0.2);
+}
+
+.simp-admin-console .btn-gold:hover:not(:disabled) {
+  color: #ffffff;
+  background-color: #b88d4f;
+  background-image: none;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(150, 112, 60, 0.25);
+}
+
+.simp-admin-console .btn-gold:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.simp-admin-console .btn-gold-outline {
+  color: #8a6430;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #b88d4f;
+  box-shadow: none;
+}
+
+.simp-admin-console .btn-gold-outline:hover:not(:disabled) {
+  color: #8a6430;
+  background-color: #fbf8f2;
+  background-image: none;
+  border-color: #96703c;
+}
+
+.simp-admin-console .btn-ghost {
+  color: #475569;
+}
+
+.simp-admin-console .btn-ghost:hover:not(:disabled) {
+  color: #0f172a;
+  background: #f1f5f9;
+}
+
+.simp-admin-console button:disabled {
+  cursor: not-allowed;
+}
+
+/* Layout and grouped navigation (mobile: one horizontal scroll row; desktop: sticky sidebar) */
+.simp-admin-console.admin-light .admin-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.simp-admin-console.admin-light .admin-section-nav {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 0 0 8px;
+  border-right: 0;
+  scrollbar-width: thin;
+}
+
+.simp-admin-console.admin-light .admin-section-nav > div,
+.simp-admin-console.admin-light .admin-section-nav > details {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.simp-admin-console.admin-light .admin-section-nav > div > p {
+  display: none;
+}
+
+.simp-admin-console.admin-light .admin-section-nav .space-y-1 {
+  display: flex;
+  gap: 6px;
+}
+
+.simp-admin-console.admin-light .admin-section-nav .space-y-1 > * {
+  margin-top: 0;
+}
+
+.simp-admin-console.admin-light .admin-section-nav details {
+  display: flex;
+}
+
+.simp-admin-console.admin-light .admin-section-nav details[open] {
+  display: flex;
+  gap: 6px;
+}
+
+.simp-admin-console.admin-light .admin-section-nav details > div {
+  margin-top: 0;
+}
+
+.simp-admin-console.admin-light .admin-section-nav button,
+.simp-admin-console.admin-light .admin-section-nav summary {
+  width: auto;
+  flex-shrink: 0;
+  gap: 8px;
+  white-space: nowrap;
+  border: 1px solid #e5e7eb;
+  background-color: #ffffff;
+}
+
+.simp-admin-console.admin-light .admin-section-nav button[aria-current="page"] {
+  border-color: #d8c29f;
+  background-color: #f5ead2;
+}
+
+.simp-admin-console.admin-light .admin-section-nav summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .simp-admin-console.admin-light .admin-layout {
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav {
+    position: sticky;
+    top: 24px;
+    align-self: start;
+    flex-direction: column;
+    gap: 20px;
+    overflow: visible;
+    padding: 0 20px 0 0;
+    border-right: 1px solid #e5e7eb;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav > div,
+  .simp-admin-console.admin-light .admin-section-nav > details {
+    width: 100%;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav > div > p {
+    display: block;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav .space-y-1 {
+    display: block;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav .space-y-1 > * + * {
+    margin-top: 4px;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav details,
+  .simp-admin-console.admin-light .admin-section-nav details[open] {
+    display: block;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav details > div {
+    margin-top: 4px;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav button,
+  .simp-admin-console.admin-light .admin-section-nav summary {
+    width: 100%;
+    border-color: transparent;
+    background-color: transparent;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav button:hover,
+  .simp-admin-console.admin-light .admin-section-nav summary:hover {
+    background-color: #f1f5f9;
+  }
+
+  .simp-admin-console.admin-light .admin-section-nav button[aria-current="page"] {
+    border-color: transparent;
+    background-color: #f5ead2;
+  }
+}
+
+.simp-admin-console button:focus-visible,
+.simp-admin-console a:focus-visible,
+.simp-admin-console input:focus-visible,
+.simp-admin-console select:focus-visible,
+.simp-admin-console textarea:focus-visible {
+  outline: 3px solid rgba(184, 141, 79, 0.3);
+  outline-offset: 2px;
+}
