@@ -245,3 +245,13 @@ export const BROADCAST_ROUTE_PRESETS: { label: string; route: string }[] = [
   { label: 'Profile', route: '/profile' },
   { label: 'Settings', route: '/settings' },
 ];
+
+export function verifyAdminUserEmail(id: string, reason: string) {
+  return apiFetch<{ ok: true; alreadyVerified: boolean }>(
+    `/admin/users/${encodeURIComponent(id)}/verify-email`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    },
+  );
+}

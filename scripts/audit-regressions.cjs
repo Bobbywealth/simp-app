@@ -1715,7 +1715,7 @@ test("broadcast history is requested immediately on routed page load", async () 
 test("admin section navigation changes the route-backed page", async () => {
   const state = await showAdmin();
   fireEvent.click(
-    screen.getByRole("button", { name: "waitlist", exact: true }),
+    screen.getByRole("button", { name: "Waitlist", exact: true }),
   );
   await waitFor(() =>
     assert.ok(state.requests.some((r) => r.url.startsWith("/admin/waitlist"))),

@@ -16,6 +16,7 @@ import {
   updateAdminReport,
   updateAdminUserRole,
   updateAdminUserStatus,
+  verifyAdminUserEmail,
   BROADCAST_AUDIENCES,
   BROADCAST_ROUTE_PRESETS,
   type AdminBroadcast,
@@ -456,6 +457,28 @@ export default function Admin() {
     }
   }
 
+  async function markEmailVerified(row: AdminUserRow) {
+    const typed = (userDrafts[row.id]?.reason ?? "").trim();
+    const reason =
+      typed.length >= 3
+        ? typed
+        : window.prompt(
+            `Mark ${row.email} as email-verified? Add a short note (e.g. "founder test account"):`,
+            "Manual verification while email is offline",
+          );
+    if (!reason || reason.trim().length < 3) return;
+    setBusy(`user-verify:${row.id}`);
+    setError(null);
+    try {
+      await verifyAdminUserEmail(row.id, reason.trim());
+      await refreshUsers();
+    } catch (value) {
+      setError((value as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function saveUserRole(row: AdminUserRow) {
     const draft = userDrafts[row.id] ?? {
       status: row.status === "DELETED" ? "ACTIVE" : row.status,
@@ -580,34 +603,46 @@ export default function Admin() {
   }
 
   return (
-    <div className="simp-admin-console min-h-screen bg-ink-950 pb-16 text-white">
-      <div className="pointer-events-none absolute inset-0 bg-ink-radial" />
-      <div className="relative z-10 mx-auto w-full max-w-7xl px-4 pb-safe pt-safe sm:px-6 lg:px-8">
-        <header className="flex flex-col gap-4 border-b border-white/[0.08] py-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="simp-admin-console admin-light min-h-screen bg-[#f6f7f9] text-slate-900">
+      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+        <header className="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <button
               type="button"
               onClick={() => navigate("/settings")}
-              className="text-xs uppercase tracking-[0.18em] text-white/45"
+              className="text-sm font-medium text-slate-500 transition hover:text-slate-900"
             >
-              Back to settings
+              ← Back to app
             </button>
-            <h1 className="mt-2 display-heading text-3xl font-light text-gold-200">
-              Admin console
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-white/55">
-              Review production health, users, reports, verifications, and live
-              rooms from one place.
+            <h1 className="mt-2 text-2xl font-semibold text-slate-900">Admin console</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Users, moderation, live rooms and system health — all in one place.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2 text-[10px] uppercase tracking-[0.16em] text-white/60">
-            <Pill>{user.role}</Pill>
-            <Pill>
-              {stats
-                ? `${stats.pendingVerification} pending verifications`
-                : "Stats loading"}
-            </Pill>
-            <Pill>{health?.status ?? "health loading"}</Pill>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  health?.status === "ready"
+                    ? "bg-emerald-500"
+                    : health?.status === "degraded"
+                      ? "bg-amber-500"
+                      : "bg-red-500"
+                }`}
+              />
+              {health?.status === "ready"
+                ? "All systems OK"
+                : health?.status === "degraded"
+                  ? "Some features degraded"
+                  : "API offline"}
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              Refresh
+            </button>
           </div>
         </header>
 
@@ -615,7 +650,7 @@ export default function Admin() {
           <button
             type="button"
             onClick={() => setError(null)}
-            className="mt-5 w-full rounded-2xl border border-red-400/25 bg-red-500/10 px-4 py-3 text-left text-xs text-red-100"
+            className="mt-5 w-full rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-left text-xs text-red-700"
             role="alert"
           >
             {error}
@@ -623,22 +658,173 @@ export default function Admin() {
         )}
 
         <div className="admin-layout mt-6">
-          <nav aria-label="Admin sections" className="admin-section-nav">
-            {TABS.map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveTab(tab)}
-                aria-current={activeTab === tab ? "page" : undefined}
-                className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] transition ${activeTab === tab ? "border-gold-400/40 bg-gold-400/15 text-gold-100" : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white"}`}
-              >
-                {tab}
-              </button>
-            ))}
+          <nav
+            aria-label="Admin sections"
+            className="admin-section-nav flex flex-col gap-5 lg:border-r lg:border-slate-200 lg:pr-5"
+          >
+            <div className="w-full">
+              <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                Daily
+              </p>
+              <div className="space-y-1">
+                <button
+                  key="overview"
+                  type="button"
+                  onClick={() => setActiveTab("overview")}
+                  aria-current={activeTab === "overview" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "overview" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Home</span>
+                </button>
+                <button
+                  key="users"
+                  type="button"
+                  onClick={() => setActiveTab("users")}
+                  aria-current={activeTab === "users" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "users" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Users</span>
+                </button>
+                <button
+                  key="reports"
+                  type="button"
+                  onClick={() => setActiveTab("reports")}
+                  aria-current={activeTab === "reports" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "reports" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Reports</span>
+                  {(stats?.openReports ?? 0) > 0 && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                      {stats?.openReports ?? 0}
+                    </span>
+                  )}
+                </button>
+                <button
+                  key="verifications"
+                  type="button"
+                  onClick={() => setActiveTab("verifications")}
+                  aria-current={activeTab === "verifications" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "verifications" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Verifications</span>
+                  {(stats?.pendingVerification ?? 0) > 0 && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                      {stats?.pendingVerification ?? 0}
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="w-full">
+              <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                Content
+              </p>
+              <div className="space-y-1">
+                <button
+                  key="live"
+                  type="button"
+                  onClick={() => setActiveTab("live")}
+                  aria-current={activeTab === "live" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "live" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Live rooms</span>
+                </button>
+                <button
+                  key="broadcasts"
+                  type="button"
+                  onClick={() => setActiveTab("broadcasts")}
+                  aria-current={activeTab === "broadcasts" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "broadcasts" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Send notification</span>
+                </button>
+                <button
+                  key="experiences"
+                  type="button"
+                  onClick={() => setActiveTab("experiences")}
+                  aria-current={activeTab === "experiences" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "experiences" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Experiences</span>
+                </button>
+                <button
+                  key="photos"
+                  type="button"
+                  onClick={() => setActiveTab("photos")}
+                  aria-current={activeTab === "photos" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "photos" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Photo review</span>
+                </button>
+                <button
+                  key="waitlist"
+                  type="button"
+                  onClick={() => setActiveTab("waitlist")}
+                  aria-current={activeTab === "waitlist" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "waitlist" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Waitlist</span>
+                </button>
+              </div>
+            </div>
+
+            <details
+              className="w-full"
+              open={
+                activeTab === "analytics" ||
+                activeTab === "audit" ||
+                activeTab === "email" ||
+                activeTab === "health"
+              }
+            >
+              <summary className="flex min-h-[44px] w-full cursor-pointer list-none items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-medium text-slate-600 transition hover:bg-slate-100">
+                <span>More</span>
+                <span className="text-xs text-slate-400">▾</span>
+              </summary>
+              <div className="mt-1 space-y-1">
+                <button
+                  key="analytics"
+                  type="button"
+                  onClick={() => setActiveTab("analytics")}
+                  aria-current={activeTab === "analytics" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "analytics" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Analytics</span>
+                </button>
+                <button
+                  key="audit"
+                  type="button"
+                  onClick={() => setActiveTab("audit")}
+                  aria-current={activeTab === "audit" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "audit" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Audit log</span>
+                </button>
+                <button
+                  key="email"
+                  type="button"
+                  onClick={() => setActiveTab("email")}
+                  aria-current={activeTab === "email" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "email" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>Email log</span>
+                </button>
+                <button
+                  key="health"
+                  type="button"
+                  onClick={() => setActiveTab("health")}
+                  aria-current={activeTab === "health" ? "page" : undefined}
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${activeTab === "health" ? "bg-[#f5ead2] font-semibold text-[#8a6430]" : "text-slate-600 hover:bg-slate-100"}`}
+                >
+                  <span>System health</span>
+                </button>
+              </div>
+            </details>
           </nav>
           <main className="min-w-0 space-y-6">
             {loading && (
-              <p role="status" className="text-sm text-white/50">
+              <p role="status" className="text-sm text-slate-500">
                 Loading dashboard status…
               </p>
             )}
@@ -655,93 +841,190 @@ export default function Admin() {
 
             {activeTab === "overview" && (
               <>
-                <section className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
-                  <MetricCard label="Users" value={stats?.users ?? "—"} />
-                  <MetricCard
-                    label="Matches"
-                    value={stats?.activeMatches ?? "—"}
-                  />
-                  <MetricCard label="Messages" value={stats?.messages ?? "—"} />
-                  <MetricCard
-                    label="Live streams"
-                    value={stats?.liveStreams ?? "—"}
-                  />
-                  <MetricCard
-                    label="Open reports"
-                    value={stats?.openReports ?? "—"}
-                  />
-                  <MetricCard
-                    label="Pending verification"
-                    value={stats?.pendingVerification ?? "—"}
-                  />
+                <section className="grid gap-4 md:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("reports")}
+                    className={`rounded-2xl border bg-white p-6 text-left shadow-sm transition hover:shadow-md ${(stats?.openReports ?? 0) > 0 ? "border-amber-300" : "border-slate-200"}`}
+                  >
+                    <p className="text-sm font-medium text-slate-500">
+                      Reports to review
+                    </p>
+                    <p className="mt-2 text-4xl font-semibold text-slate-900">
+                      {stats?.openReports ?? "—"}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-500">
+                      {(stats?.openReports ?? 0) > 0
+                        ? "Open reports are waiting for a decision"
+                        : "All clear"}
+                    </p>
+                    <span className="mt-4 inline-flex items-center text-sm font-semibold text-[#8a6430]">
+                      Review →
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("verifications")}
+                    className={`rounded-2xl border bg-white p-6 text-left shadow-sm transition hover:shadow-md ${(stats?.pendingVerification ?? 0) > 0 ? "border-amber-300" : "border-slate-200"}`}
+                  >
+                    <p className="text-sm font-medium text-slate-500">
+                      Verifications waiting
+                    </p>
+                    <p className="mt-2 text-4xl font-semibold text-slate-900">
+                      {stats?.pendingVerification ?? "—"}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-500">
+                      {(stats?.pendingVerification ?? 0) > 0
+                        ? "New members are waiting to be approved"
+                        : "All clear"}
+                    </p>
+                    <span className="mt-4 inline-flex items-center text-sm font-semibold text-[#8a6430]">
+                      Review →
+                    </span>
+                  </button>
                 </section>
 
-                <Panel
-                  title="Production health"
-                  action={
+                <section>
+                  <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
+                    At a glance
+                  </h2>
+                  <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                     <button
                       type="button"
-                      onClick={() => void refreshHealth()}
-                      className="text-xs uppercase tracking-[0.16em] text-gold-300"
+                      onClick={() => setActiveTab("users")}
+                      className="rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:bg-slate-50"
                     >
-                      Refresh
+                      <p className="text-xs font-medium uppercase tracking-[0.14em] text-slate-400">
+                        Users
+                      </p>
+                      <p className="mt-2 text-2xl font-semibold text-slate-900">
+                        {stats?.users ?? "—"}
+                      </p>
                     </button>
-                  }
-                >
-                  <div className="grid gap-4 lg:grid-cols-2">
-                    <div className="space-y-3 text-sm text-white/65">
-                      <p>
-                        Status:{" "}
-                        <span className="text-gold-200">
-                          {health?.status ?? "unknown"}
-                        </span>
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                      <p className="text-xs font-medium uppercase tracking-[0.14em] text-slate-400">
+                        Matches
                       </p>
-                      <p>
-                        Database:{" "}
-                        <span
-                          className={
-                            health?.database ? "text-green-300" : "text-red-300"
-                          }
-                        >
-                          {health?.database ? "connected" : "not ready"}
-                        </span>
+                      <p className="mt-2 text-2xl font-semibold text-slate-900">
+                        {stats?.activeMatches ?? "—"}
                       </p>
-                      <div>
-                        <p className="mb-2 text-xs uppercase tracking-[0.16em] text-white/35">
-                          Degraded features
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {(health?.degradedFeatures?.length
-                            ? health.degradedFeatures
-                            : ["none"]
-                          ).map((item) => (
-                            <Pill key={item}>{item}</Pill>
-                          ))}
-                        </div>
-                      </div>
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {health?.integrations &&
-                        Object.entries(health.integrations).map(
-                          ([key, value]) => (
-                            <div
-                              key={key}
-                              className="rounded-2xl border border-white/[0.08] bg-black/30 p-4"
-                            >
-                              <p className="text-xs uppercase tracking-[0.16em] text-white/35">
-                                {formatIntegrationLabel(key)}
-                              </p>
-                              <p
-                                className={`mt-2 text-sm font-semibold ${value ? "text-green-300" : "text-amber-200"}`}
-                              >
-                                {value ? "Ready" : "Missing"}
-                              </p>
-                            </div>
-                          ),
-                        )}
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                      <p className="text-xs font-medium uppercase tracking-[0.14em] text-slate-400">
+                        Messages
+                      </p>
+                      <p className="mt-2 text-2xl font-semibold text-slate-900">
+                        {stats?.messages ?? "—"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("live")}
+                      className="rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:bg-slate-50"
+                    >
+                      <p className="text-xs font-medium uppercase tracking-[0.14em] text-slate-400">
+                        Live now
+                      </p>
+                      <p className="mt-2 text-2xl font-semibold text-slate-900">
+                        {stats?.liveStreams ?? "—"}
+                      </p>
+                    </button>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      System health
+                    </h2>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void refreshHealth()}
+                        className="text-xs font-semibold text-slate-500 transition hover:text-slate-900"
+                      >
+                        Refresh
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("health")}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                      >
+                        Details
+                      </button>
                     </div>
                   </div>
-                </Panel>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-600">
+                    <p>
+                      Status:{" "}
+                      <span
+                        className={
+                          health?.status === "ready"
+                            ? "font-semibold text-emerald-600"
+                            : health?.status === "degraded"
+                              ? "font-semibold text-amber-600"
+                              : "font-semibold text-red-600"
+                        }
+                      >
+                        {health?.status ?? "unknown"}
+                      </span>
+                    </p>
+                    <p>
+                      Database:{" "}
+                      <span
+                        className={
+                          health?.database
+                            ? "font-semibold text-emerald-600"
+                            : "font-semibold text-red-600"
+                        }
+                      >
+                        {health?.database ? "connected" : "not ready"}
+                      </span>
+                    </p>
+                  </div>
+
+                  {health?.integrations && (
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      {Object.entries(health.integrations).map(
+                        ([key, value]) => (
+                          <span
+                            key={key}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
+                              value
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-amber-50 text-amber-700"
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                value ? "bg-emerald-500" : "bg-amber-500"
+                              }`}
+                            />
+                            {formatIntegrationLabel(key)}:{" "}
+                            {value ? "Ready" : "Missing"}
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  )}
+
+                  {health?.degradedFeatures?.length ? (
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium uppercase tracking-[0.14em] text-slate-400">
+                        Degraded
+                      </span>
+                      {health.degradedFeatures.map((item) => (
+                        <span
+                          key={item}
+                          className="rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
               </>
             )}
 
@@ -762,8 +1045,12 @@ export default function Admin() {
                   <input
                     value={userQuery}
                     onChange={(event) => setUserQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void refreshUsers();
+                    }}
+                    type="search"
                     className="input-luxe"
-                    placeholder="Search email or display name"
+                    placeholder="Search by email or name, then press Enter"
                   />
                   <select
                     value={userStatus}
@@ -783,7 +1070,7 @@ export default function Admin() {
                     onClick={() => void refreshUsers()}
                     className="btn-gold px-5 py-3 text-xs uppercase tracking-[0.16em]"
                   >
-                    Apply filters
+                    Search
                   </button>
                 </div>
                 <div className="mt-5 space-y-3">
@@ -937,6 +1224,18 @@ export default function Admin() {
                         >
                           View profile, photos & sessions
                         </button>
+                        {!row.emailVerified && !locked && (
+                          <button
+                            type="button"
+                            className="admin-secondary mt-4 ml-2"
+                            disabled={busy === `user-verify:${row.id}`}
+                            onClick={() => void markEmailVerified(row)}
+                          >
+                            {busy === `user-verify:${row.id}`
+                              ? "Verifying…"
+                              : "Mark email verified"}
+                          </button>
+                        )}
                         {locked && (
                           <p className="mt-3 text-xs text-amber-200">
                             Deleted users are locked from admin edits.
@@ -1655,8 +1954,12 @@ export default function Admin() {
 
 function LoadingState() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-ink-950 text-white">
-      <div className="h-10 w-10 animate-spin rounded-full border-2 border-gold-400 border-t-transparent" />
+    <div
+      className="flex min-h-screen items-center justify-center bg-[#f6f7f9]"
+      role="status"
+      aria-label="Loading"
+    >
+      <div className="h-10 w-10 animate-spin rounded-full border-2 border-[#b88d4f] border-t-transparent" />
     </div>
   );
 }
@@ -1671,11 +1974,9 @@ function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <section className="overflow-hidden rounded-3xl border border-white/[0.08] bg-black/35 shadow-[0_18px_60px_rgba(0,0,0,0.35)] backdrop-blur-sm">
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-300/80">
-          {title}
-        </h2>
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">
+        <h2 className="text-sm font-semibold text-slate-800">{title}</h2>
         {action}
       </div>
       <div className="p-5">{children}</div>
@@ -1685,7 +1986,7 @@ function Panel({
 
 function Pill({ children }: { children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[10px] uppercase tracking-[0.14em] text-white/60">
+    <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600">
       {children}
     </span>
   );
@@ -1693,7 +1994,7 @@ function Pill({ children }: { children: React.ReactNode }) {
 
 function EmptyState({ label }: { label: string }) {
   return (
-    <div className="rounded-3xl border border-dashed border-white/[0.08] bg-black/20 px-5 py-8 text-center text-sm text-white/40">
+    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center text-sm text-slate-500">
       {label}
     </div>
   );
@@ -1708,23 +2009,6 @@ function formatIntegrationLabel(key: string) {
     .replace(/([A-Z])/g, " $1")
     .replace(/^./, (char) => char.toUpperCase())
     .trim();
-}
-
-function MetricCard({
-  label,
-  value,
-}: {
-  label: string;
-  value: number | string;
-}) {
-  return (
-    <div className="rounded-3xl border border-white/[0.08] bg-black/30 p-5">
-      <p className="text-[10px] uppercase tracking-[0.18em] text-white/35">
-        {label}
-      </p>
-      <p className="mt-3 text-3xl font-light text-gold-200">{value}</p>
-    </div>
-  );
 }
 
 function LiveStreamRow({
