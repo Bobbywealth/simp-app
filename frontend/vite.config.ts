@@ -52,8 +52,8 @@ export default defineConfig({
         categories: ['social', 'lifestyle', 'dating'],
         dir: 'ltr',
         lang: 'en-US',
-        theme_color: '#000000',
-        background_color: '#000000',
+        theme_color: '#f6f7f9',
+        background_color: '#f6f7f9',
         display: 'standalone',
         display_override: [
           'standalone',
@@ -165,8 +165,8 @@ export default defineConfig({
           preferred_width: 480,
         },
         window_controls_overlay: {
-          theme_color: '#000000',
-          background_color: '#000000',
+          theme_color: '#f6f7f9',
+          background_color: '#f6f7f9',
         },
         tabbed: {
           default_icon_path: '/icons/icon-192.png',

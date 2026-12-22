@@ -147,7 +147,7 @@ export default function Experiences() {
             className={`min-h-10 rounded-full border px-4 py-2 text-sm transition ${
               category === null
                 ? 'border-gold-400 bg-gold-400/15 text-gold-100'
-                : 'border-white/10 text-white/55 hover:border-white/20'
+                : 'border-white/10 text-white/60 hover:border-white/20'
             }`}
           >
             All
@@ -160,7 +160,7 @@ export default function Experiences() {
               className={`min-h-10 rounded-full border px-4 py-2 text-sm transition ${
                 category === opt.value
                   ? 'border-gold-400 bg-gold-400/15 text-gold-100'
-                  : 'border-white/10 text-white/55 hover:border-white/20'
+                  : 'border-white/10 text-white/60 hover:border-white/20'
               }`}
             >
               {opt.label}
@@ -265,7 +265,7 @@ function ExperienceCard({
       onClick={onOpen}
       className="w-full overflow-hidden rounded-2xl border border-white/10 bg-ink-900/60 text-left transition hover:border-gold-400/40"
     >
-      <div className="relative aspect-[16/10] overflow-hidden">
+      <div className="simp-dark relative aspect-[16/10] overflow-hidden">
         {experience.imageUrl ? (
           <img
             src={experience.imageUrl}
@@ -278,7 +278,7 @@ function ExperienceCard({
           />
         ) : null}
         <div className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${categoryGradient(experience.category)} ${experience.imageUrl ? 'absolute inset-0 -z-10' : ''}`}>
-          <span className="text-xs font-semibold uppercase tracking-[0.3em] text-gold-200/70">
+          <span className="text-xs font-semibold uppercase tracking-[0.3em] text-gold-200">
             {EXPERIENCE_CATEGORY_LABELS[experience.category]}
             </span>
           </div>
@@ -294,7 +294,7 @@ function ExperienceCard({
       </div>
       <div className="p-4">
         <h3 className="line-clamp-1 text-base font-semibold text-white">{experience.title}</h3>
-        <p className="mt-1 text-xs text-white/55">
+        <p className="mt-1 text-xs text-white/60">
           {experience.city} · {formatExperienceDate(experience.startsAt)}
         </p>
         <div className="mt-3 flex items-center justify-between">
@@ -314,7 +314,7 @@ function ExperienceCard({
               </span>
             <span className="truncate text-xs text-white/70">{experience.host.displayName}</span>
           </div>
-          <span className={`shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] ${spotsLeft === 0 ? 'text-white/40' : 'text-gold-200'}`}>
+          <span className={`shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] ${spotsLeft === 0 ? 'text-white/60' : 'text-gold-200'}`}>
             {experience.capacity ? `${experience.approvedCount}/${experience.capacity} spots` : `${experience.approvedCount} joined`}
           </span>
         </div>

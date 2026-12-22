@@ -124,7 +124,7 @@ export default function Verification() {
       <div className="page-luxe flex min-h-screen flex-col">
         <NavHeader title="Profile verification" />
         <main className="mx-auto w-full max-w-md space-y-6 px-4 py-6">
-          <div className="rounded-3xl border border-white/[0.08] bg-black-700/70 p-5 text-center">
+          <div className="rounded-3xl border border-white/[0.08] bg-black/30 p-5 text-center">
             <p className="text-[10px] font-medium uppercase tracking-[0.3em] text-gold">Pending review</p>
             <p className="mt-3 text-sm text-white/80">
               Your selfie is in our moderator queue. Reviews typically complete within 24 hours.
@@ -136,7 +136,7 @@ export default function Verification() {
                 className="mx-auto mt-5 aspect-square w-48 rounded-2xl object-cover"
               />
             )}
-            <p className="mt-4 text-[10px] uppercase tracking-[0.2em] text-white/40">
+            <p className="mt-4 text-[10px] uppercase tracking-[0.2em] text-white/60">
               Submitted {new Date(status.pendingRequest.createdAt).toLocaleString()}
             </p>
           </div>
@@ -150,7 +150,7 @@ export default function Verification() {
           <button
             type="button"
             onClick={() => navigate('/profile/view')}
-            className="w-full py-2 text-[10px] uppercase tracking-[0.2em] text-white/40"
+            className="w-full py-2 text-[10px] uppercase tracking-[0.2em] text-white/60"
           >
             Back to profile
           </button>
@@ -166,7 +166,7 @@ export default function Verification() {
         <NavHeader title="Profile verification" />
         <main className="mx-auto w-full max-w-md space-y-6 px-4 py-6">
           <div className="rounded-3xl border border-red-400/20 bg-red-500/10 p-5 text-center">
-            <p className="text-[10px] font-medium uppercase tracking-[0.3em] text-red-300">Review declined</p>
+            <p className="text-[10px] font-medium uppercase tracking-[0.3em] text-red-700">Review declined</p>
             <p className="mt-3 text-xs text-white/70">
               We couldn’t verify your previous submission. You can try again in{' '}
               <span className="text-white">{formatCooldown(status.cooldownEndsAt)}</span>.
@@ -194,7 +194,7 @@ export default function Verification() {
       <NavHeader title="Profile verification" />
       <main className="mx-auto w-full max-w-md space-y-6 px-4 py-6">
         {error && (
-          <div className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-xs text-red-100" role="alert">
+          <div className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-xs text-red-700" role="alert">
             {error}
           </div>
         )}
@@ -205,7 +205,7 @@ export default function Verification() {
             animate={{ opacity: 1, y: 0 }}
             className="space-y-5"
           >
-            <div className="rounded-3xl border border-white/[0.08] bg-black-700/60 p-5">
+            <div className="rounded-3xl border border-white/[0.08] bg-black/30 p-5">
               <p className="text-[10px] font-medium uppercase tracking-[0.3em] text-gold">Get verified</p>
               <h1 className="mt-3 text-2xl font-semibold leading-tight">Prove you look like your photos.</h1>
               <p className="mt-3 text-sm text-white/70">
@@ -228,7 +228,7 @@ export default function Verification() {
               </li>
             </ul>
 
-            <p className="text-[10px] uppercase tracking-[0.2em] text-white/40">
+            <p className="text-[10px] uppercase tracking-[0.2em] text-white/60">
               Selfies are processed for moderator review and permanently deleted afterwards. They are not used as persistent biometric data.
             </p>
 
@@ -252,7 +252,7 @@ export default function Verification() {
         )}
 
         {step === 'submitting' && (
-          <div className="rounded-3xl border border-white/[0.08] bg-black-700/60 p-6 text-center text-sm text-white/70">
+          <div className="rounded-3xl border border-white/[0.08] bg-black/30 p-6 text-center text-sm text-white/70">
             Submitting your selfie…
           </div>
         )}
@@ -282,7 +282,7 @@ export default function Verification() {
 
         {step === 'error' && (
           <div className="space-y-4 text-center">
-            <div className="rounded-3xl border border-red-400/30 bg-red-500/10 p-5 text-xs text-red-100">
+            <div className="rounded-3xl border border-red-400/30 bg-red-500/10 p-5 text-xs text-red-700">
               We couldn’t submit your selfie. {error}
             </div>
             <button

@@ -231,7 +231,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
       <div className="flex min-h-screen items-center justify-center bg-ink-950 px-6 text-center text-white">
         <div className="max-w-sm">
           <h1 className="display-heading text-3xl font-light">SIMP needs a fresh start</h1>
-          <p className="mt-3 text-sm text-white/55">Something unexpected happened. Your account and conversations are safe.</p>
+          <p className="mt-3 text-sm text-white/60">Something unexpected happened. Your account and conversations are safe.</p>
           <button type="button" onClick={() => window.location.reload()} className="btn-gold mt-6 px-7 py-3 text-xs font-semibold uppercase tracking-[0.18em]">Reload app</button>
         </div>
       </div>

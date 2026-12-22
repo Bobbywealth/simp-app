@@ -60,7 +60,7 @@ export function OnboardingLayout({
             onClick={onNext}
             disabled={nextDisabled}
             className={`text-xs font-semibold uppercase tracking-[0.2em] transition ${
-              nextDisabled ? 'text-white/30' : 'text-gold-300 hover:text-gold-200'
+              nextDisabled ? 'text-white/60' : 'text-gold-300 hover:text-gold-200'
             }`}
           >
             {nextLabel}

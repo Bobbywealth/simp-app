@@ -181,7 +181,7 @@ export default function Home() {
                 {counts[item.key] ?? "–"}
                 {item.key === "matches" && moreMatches ? "+" : ""}
               </span>
-              <span className="mt-2 block text-[10px] uppercase tracking-[.1em] text-white/50">
+              <span className="mt-2 block text-[10px] uppercase tracking-[.1em] text-white/60">
                 {item.label}
               </span>
               {item.key === "matches" && (
@@ -197,7 +197,7 @@ export default function Home() {
           <h2 className="display-heading mt-4 text-3xl">
             Find a plan worth showing up for.
           </h2>
-          <p className="mt-3 text-sm leading-relaxed text-white/55">
+          <p className="mt-3 text-sm leading-relaxed text-white/60">
             Browse dinners, events and adventures hosted by real people, then
             ask to join the ones that fit.
           </p>
@@ -220,7 +220,7 @@ export default function Home() {
           <h2 className="display-heading mt-4 text-3xl">
             Let them meet the real you.
           </h2>
-          <p className="mt-3 text-sm leading-relaxed text-white/55">
+          <p className="mt-3 text-sm leading-relaxed text-white/60">
             Keep your photos, interests, and intentions up to date.
           </p>
           {completion !== null && (

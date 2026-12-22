@@ -157,7 +157,7 @@ export default function ProfileView() {
             emptyState={
               <div className="px-6 text-center">
                 <p className="text-sm font-medium text-white/85">Add your first photo</p>
-                <p className="mt-1 text-xs text-white/55">
+                <p className="mt-1 text-xs text-white/60">
                   Profiles with 3+ photos get up to 2× more matches.
                 </p>
                 <button
@@ -190,7 +190,7 @@ export default function ProfileView() {
               <h3 className="text-xs font-semibold uppercase tracking-[0.24em] text-gold-300">
                 Prompts
               </h3>
-              <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">
+              <span className="text-[10px] uppercase tracking-[0.18em] text-white/60">
                 {prompts.length}/3
               </span>
             </div>
@@ -205,7 +205,7 @@ export default function ProfileView() {
                 Interests
               </h3>
               {customInterests.length > 0 && (
-                <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">
+                <span className="text-[10px] uppercase tracking-[0.18em] text-white/60">
                   {customInterests.length} custom
                 </span>
               )}
@@ -226,7 +226,7 @@ export default function ProfileView() {
           </section>
         )}
 
-        <section className="rounded-3xl border border-white/[0.06] bg-black/30 p-5 text-xs text-white/55">
+        <section className="rounded-3xl border border-white/[0.06] bg-black/30 p-5 text-xs text-white/60">
           <div className="grid grid-cols-2 gap-4">
             <Meta label="Looking for" value={prettifyLookingFor(profile.lookingFor)} />
             <Meta label="Verification" value={profile.isVerified ? 'Verified' : prettifyStatus(profile.verificationStatus)} />
@@ -242,7 +242,7 @@ export default function ProfileView() {
           <button
             type="button"
             onClick={handleLogout}
-            className="text-xs uppercase tracking-[0.2em] text-white/40 hover:text-white/75"
+            className="text-xs uppercase tracking-[0.2em] text-white/60 hover:text-white/75"
           >
             Log out
           </button>
@@ -255,7 +255,7 @@ export default function ProfileView() {
 function Meta({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-[0.18em] text-white/35">{label}</p>
+      <p className="text-[10px] uppercase tracking-[0.18em] text-white/60">{label}</p>
       <p className="mt-1 text-[13px] text-white/75">{value}</p>
     </div>
   );

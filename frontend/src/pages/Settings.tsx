@@ -200,22 +200,22 @@ export default function Settings() {
     <div className="relative min-h-screen bg-ink-950 pb-28 text-white">
       <div className="pointer-events-none absolute inset-0 bg-ink-radial" />
       <header className="relative z-10 mx-auto flex w-full max-w-md items-center justify-between px-5 pb-5 pt-safe">
-        <button type="button" onClick={() => navigate(-1)} className="mt-4 min-h-11 text-xs uppercase tracking-[0.18em] text-white/50">Back</button>
+        <button type="button" onClick={() => navigate(-1)} className="mt-4 min-h-11 text-xs uppercase tracking-[0.18em] text-white/60">Back</button>
         <h1 className="mt-4 text-xs font-semibold uppercase tracking-[0.24em] text-gold-300">Settings</h1>
         <span className="w-11" />
       </header>
 
       <main className="relative z-10 mx-auto w-full max-w-md space-y-6 px-4">
-        {status && <button type="button" onClick={() => setStatus(null)} className="w-full rounded-xl border border-green-400/20 bg-green-500/10 px-4 py-3 text-left text-xs text-green-100" role="status">{status}</button>}
-        {error && <button type="button" onClick={() => setError(null)} className="w-full rounded-xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-left text-xs text-red-100" role="alert">{error}</button>}
+        {status && <button type="button" onClick={() => setStatus(null)} className="w-full rounded-xl border border-green-400/20 bg-green-500/10 px-4 py-3 text-left text-xs text-green-700" role="status">{status}</button>}
+        {error && <button type="button" onClick={() => setError(null)} className="w-full rounded-xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-left text-xs text-red-700" role="alert">{error}</button>}
 
         <SettingsSection title="Account">
           <StaticRow label="Email" value={user?.email ?? 'Unavailable'} />
           <button type="button" onClick={() => navigate('/profile/edit')} className="settings-row">Edit profile <span>›</span></button>
           <div className="border-t border-white/[0.06] p-4">
             <p className="text-sm font-medium">Profile verification</p>
-            <p className="mt-1 text-xs text-white/40">Status: {profile?.verificationStatus?.replace(/_/g, ' ').toLowerCase() ?? 'not requested'}</p>
-            <p className="mt-2 text-[10px] text-white/30">
+            <p className="mt-1 text-xs text-white/60">Status: {profile?.verificationStatus?.replace(/_/g, ' ').toLowerCase() ?? 'not requested'}</p>
+            <p className="mt-2 text-[10px] text-white/60">
               Take a live selfie with pose prompts. Moderators compare your selfie to your profile photos and approve verified profiles within 24 hours.
             </p>
             <button type="button" onClick={() => void requestVerification()} className="btn-gold-outline mt-3 px-4 py-2 text-[10px] uppercase tracking-[0.15em]">Get verified</button>
@@ -226,12 +226,12 @@ export default function Settings() {
               <input className="input-luxe w-full" type="password" autoComplete="current-password" placeholder="Current password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
               <input className="input-luxe w-full" type="password" autoComplete="new-password" placeholder="New password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />
               <input className="input-luxe w-full" type="password" autoComplete="new-password" placeholder="Confirm new password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
-              <p className="text-[10px] text-white/35">10+ characters with uppercase, lowercase, and a number. Other devices will be signed out.</p>
+              <p className="text-[10px] text-white/60">10+ characters with uppercase, lowercase, and a number. Other devices will be signed out.</p>
               <button type="button" onClick={() => void savePassword()} disabled={busy === 'password' || !currentPassword || !newPassword || !confirmPassword} className="btn-gold w-full py-3 text-xs uppercase tracking-[0.16em] disabled:opacity-30">Update password</button>
             </div>
           </details>
           <details className="border-t border-white/[0.06] p-4">
-            <summary className="cursor-pointer text-sm font-medium">Active sessions <span className="text-white/35">({sessions.length})</span></summary>
+            <summary className="cursor-pointer text-sm font-medium">Active sessions <span className="text-white/60">({sessions.length})</span></summary>
             <div className="mt-3 space-y-2">{sessions.map((session) => {
               const isCurrent = session.current;
               const otherCount = sessions.filter((s) => !s.current).length;
@@ -241,9 +241,9 @@ export default function Settings() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <p className="truncate text-sm">{session.deviceName ?? session.platform}</p>
-                      {isCurrent && <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-emerald-300">This device</span>}
+                      {isCurrent && <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-emerald-700">This device</span>}
                     </div>
-                    <p className="text-[10px] text-white/35">{isCurrent ? 'Active now' : `Last active ${formatRelative(session.lastUsedAt)}`}</p>
+                    <p className="text-[10px] text-white/60">{isCurrent ? 'Active now' : `Last active ${formatRelative(session.lastUsedAt)}`}</p>
                   </div>
                   {!isCurrent && (
                     <button
@@ -252,7 +252,7 @@ export default function Settings() {
                         await revokeSession(session.id);
                         setSessions((items) => items.filter((item) => item.id !== session.id));
                       }, 'Session revoked.').catch(() => undefined)}
-                      className="text-[10px] uppercase text-red-300"
+                      className="text-[10px] uppercase text-red-700"
                     >
                       Revoke
                     </button>
@@ -269,12 +269,12 @@ export default function Settings() {
                   setSessions((items) => items.filter((item) => item.current));
                   return undefined;
                 }, `${sessions.filter((s) => !s.current).length} other session${sessions.filter((s) => !s.current).length === 1 ? '' : 's'} signed out.`).catch(() => undefined)}
-                className="mt-3 min-h-11 w-full rounded-xl border border-amber-400/30 bg-amber-500/10 py-2 text-xs font-semibold uppercase tracking-[0.15em] text-amber-200"
+                className="mt-3 min-h-11 w-full rounded-xl border border-amber-400/30 bg-amber-500/10 py-2 text-xs font-semibold uppercase tracking-[0.15em] text-amber-800"
               >
                 Sign out other devices ({sessions.filter((s) => !s.current).length})
               </button>
             )}
-            <button type="button" onClick={() => void run('logoutAll', async () => { await logoutAll(); await logout(); navigate('/login', { replace: true }); }, '').catch(() => undefined)} className="mt-2 min-h-11 w-full text-xs uppercase tracking-[0.15em] text-red-300">Sign out everywhere</button>
+            <button type="button" onClick={() => void run('logoutAll', async () => { await logoutAll(); await logout(); navigate('/login', { replace: true }); }, '').catch(() => undefined)} className="mt-2 min-h-11 w-full text-xs uppercase tracking-[0.15em] text-red-700">Sign out everywhere</button>
           </details>
         </SettingsSection>
 
@@ -295,7 +295,7 @@ export default function Settings() {
 
         <SettingsSection title="Safety">
           <button type="button" onClick={() => navigate('/settings/blocked')} className="settings-row">
-            Blocked people <span className="text-white/35">({blocks.length})</span> <span>›</span>
+            Blocked people <span className="text-white/60">({blocks.length})</span> <span>›</span>
           </button>
           <button type="button" onClick={() => window.open(`${API_BASE_URL}/support`, '_blank', 'noopener')} className="settings-row border-t border-white/[0.06]">Safety help and support <span>›</span></button>
         </SettingsSection>
@@ -309,7 +309,7 @@ export default function Settings() {
 
         <SettingsSection title="Plan">
           <StaticRow label="Current plan" value="SIMP Free" />
-          <p className="px-4 py-3 text-[11px] leading-relaxed text-white/40">SIMP is fully free. No subscriptions, no in-app purchases, no premium tier.</p>
+          <p className="px-4 py-3 text-[11px] leading-relaxed text-white/60">SIMP is fully free. No subscriptions, no in-app purchases, no premium tier.</p>
         </SettingsSection>
 
         {isStaff && (
@@ -327,7 +327,7 @@ export default function Settings() {
 
         <button type="button" onClick={() => void logout().then(() => navigate('/login', { replace: true }))} className="w-full rounded-2xl border border-white/10 py-4 text-xs font-semibold uppercase tracking-[0.18em] text-white/60">Log out</button>
         <div className="border-t border-red-400/20 pt-5">
-          {!showDelete ? <button type="button" onClick={() => setShowDelete(true)} className="w-full rounded-2xl border border-red-400/25 bg-red-500/[0.06] py-4 text-xs font-semibold uppercase tracking-[0.16em] text-red-300">Delete account</button> : <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="rounded-2xl border border-red-400/30 bg-red-500/[0.07] p-4"><h2 className="text-sm font-semibold text-red-200">Permanently delete your account</h2><p className="mt-2 text-xs leading-relaxed text-red-100/60">This removes your profile, photos, matches, messages, and account data. Safety reports are retained only in anonymized form.</p><input type="password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} className="input-luxe mt-4 w-full" placeholder="Current password" /><input value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} className="input-luxe mt-2 w-full" placeholder="Type DELETE" /><button type="button" disabled={busy === 'delete' || deleteConfirm !== 'DELETE'} onClick={() => void deleteAccount()} className="mt-4 w-full rounded-full bg-red-500 py-3 text-xs font-bold uppercase tracking-[0.16em] disabled:opacity-30">Delete forever</button><button type="button" onClick={() => setShowDelete(false)} className="mt-2 min-h-11 w-full text-xs uppercase text-white/40">Cancel</button></motion.div>}
+          {!showDelete ? <button type="button" onClick={() => setShowDelete(true)} className="w-full rounded-2xl border border-red-400/25 bg-red-500/[0.06] py-4 text-xs font-semibold uppercase tracking-[0.16em] text-red-700">Delete account</button> : <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="rounded-2xl border border-red-400/30 bg-red-500/[0.07] p-4"><h2 className="text-sm font-semibold text-red-700">Permanently delete your account</h2><p className="mt-2 text-xs leading-relaxed text-red-700">This removes your profile, photos, matches, messages, and account data. Safety reports are retained only in anonymized form.</p><input type="password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} className="input-luxe mt-4 w-full" placeholder="Current password" /><input value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} className="input-luxe mt-2 w-full" placeholder="Type DELETE" /><button type="button" disabled={busy === 'delete' || deleteConfirm !== 'DELETE'} onClick={() => void deleteAccount()} className="mt-4 w-full rounded-full bg-red-500 py-3 text-xs font-bold uppercase tracking-[0.16em] disabled:opacity-30">Delete forever</button><button type="button" onClick={() => setShowDelete(false)} className="mt-2 min-h-11 w-full text-xs uppercase text-white/60">Cancel</button></motion.div>}
         </div>
       </main>
     </div>
@@ -335,10 +335,10 @@ export default function Settings() {
 }
 
 function SettingsSection({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section><h2 className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-gold-300/75">{title}</h2><div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25 backdrop-blur-sm">{children}</div></section>;
+  return <section><h2 className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-gold-300">{title}</h2><div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-black/25 backdrop-blur-sm">{children}</div></section>;
 }
 function StaticRow({ label, value }: { label: string; value: string }) {
-  return <div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-white/75">{label}</span><span className="max-w-[60%] truncate text-sm text-white/40">{value}</span></div>;
+  return <div className="flex items-center justify-between gap-3 p-4"><span className="text-sm text-white/75">{label}</span><span className="max-w-[60%] truncate text-sm text-white/60">{value}</span></div>;
 }
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return <label className="flex min-h-11 items-center justify-between gap-4"><span className="text-sm text-white/75">{label}</span><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="h-5 w-5 accent-gold-400" /></label>;

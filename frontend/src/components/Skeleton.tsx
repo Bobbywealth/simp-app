@@ -22,7 +22,7 @@ export function Skeleton({ className = '', rounded = 'md', width, height }: Skel
     width: typeof width === 'number' ? `${width}px` : width,
     height: typeof height === 'number' ? `${height}px` : height,
     backgroundImage:
-      'linear-gradient(90deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.12) 50%, rgba(255,255,255,0.04) 100%)',
+      'linear-gradient(90deg, rgba(15,23,42,0.05) 0%, rgba(15,23,42,0.10) 50%, rgba(15,23,42,0.05) 100%)',
     backgroundSize: '200% 100%',
     animation: 'simp-shimmer 1.4s ease-in-out infinite',
   };
@@ -38,13 +38,13 @@ export function Skeleton({ className = '', rounded = 'md', width, height }: Skel
 /** Full-screen skeleton loader with a pulsing SimpLogo hint. */
 export function SkeletonScreen({ label = 'Loading' }: { label?: string }) {
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-black text-white">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-[#f6f7f9] text-slate-900">
       <div className="flex flex-col items-center gap-6 px-6">
         <div
           className="size-20 rounded-full"
           style={{
             backgroundImage:
-              'linear-gradient(90deg, rgba(255,255,255,0.04) 0%, rgba(212,169,58,0.26) 50%, rgba(255,255,255,0.04) 100%)',
+              'linear-gradient(90deg, rgba(15,23,42,0.05) 0%, rgba(133,96,45,0.22) 50%, rgba(15,23,42,0.05) 100%)',
             backgroundSize: '200% 100%',
             animation: 'simp-shimmer 1.6s ease-in-out infinite',
           }}

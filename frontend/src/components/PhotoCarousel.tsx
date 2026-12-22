@@ -43,7 +43,7 @@ export function PhotoCarousel({
       <div className="relative aspect-[3/4] w-full overflow-hidden rounded-[2rem] border border-white/10 bg-ink-900/60">
         <div className="absolute inset-0 flex items-center justify-center px-6 text-center">
           {emptyState ?? (
-            <p className="text-sm text-white/50">Add a photo to start matching.</p>
+            <p className="text-sm text-white/60">Add a photo to start matching.</p>
           )}
         </div>
       </div>
@@ -63,7 +63,7 @@ export function PhotoCarousel({
 
   return (
     <div
-      className="relative aspect-[3/4] w-full overflow-hidden rounded-[2rem] border border-white/10 bg-black/50 shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
+      className="simp-dark relative aspect-[3/4] w-full overflow-hidden rounded-[2rem] border border-white/10 bg-black/50 shadow-[0_24px_70px_rgba(15,23,42,0.18)]"
       onTouchStart={(e) => (touchStartX.current = e.touches[0]?.clientX ?? null)}
       onTouchEnd={(e) => {
         const start = touchStartX.current;

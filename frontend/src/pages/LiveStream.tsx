@@ -434,7 +434,7 @@ export default function LiveStreamPage() {
   const showTapToWatch = !isBroadcaster && connectionState === 'connecting' && !connectInitiated;
 
   return (
-    <div className="relative flex h-screen min-h-screen flex-col overflow-hidden bg-black text-white">
+    <div className="simp-dark relative flex h-screen min-h-screen flex-col overflow-hidden bg-black text-white">
       <header className="absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent px-4 pt-safe pb-8">
         <button
           type="button"

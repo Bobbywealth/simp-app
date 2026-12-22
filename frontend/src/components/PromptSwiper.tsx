@@ -113,10 +113,10 @@ function PromptCard({
           : 'border-gold-400/30 bg-gradient-to-br from-ink-900/85 via-ink-900/65 to-ink-950/85 shadow-[0_18px_55px_rgba(212,169,58,0.12)] backdrop-blur-sm'
       }`}
     >
-      <p className={`text-[10px] font-semibold uppercase tracking-[0.22em] ${isGhost ? 'text-gold-300/55' : 'text-gold-300'}`}>
+      <p className={`text-[10px] font-semibold uppercase tracking-[0.22em] ${isGhost ? 'text-gold-300' : 'text-gold-300'}`}>
         {prompt.question}
       </p>
-      <p className={`mt-2 font-display text-[17px] leading-snug ${isGhost ? 'text-white/55' : 'text-white'}`}>
+      <p className={`mt-2 font-display text-[17px] leading-snug ${isGhost ? 'text-white/60' : 'text-white'}`}>
         {prompt.answer}
       </p>
     </div>

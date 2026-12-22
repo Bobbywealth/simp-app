@@ -249,7 +249,7 @@ function SlideVisual({ type }: { type: Slide['visualType'] }) {
           >
             <div className="size-6 rounded-full bg-blue-600 text-[10px] flex items-center justify-center font-bold">C</div>
             <div>
-              <p className="text-[10px] font-semibold text-blue-300">Camila</p>
+              <p className="text-[10px] font-semibold text-blue-700">Camila</p>
               <p className="text-xs text-white/90">Where are we going next? 👥</p>
             </div>
           </motion.div>
@@ -307,7 +307,7 @@ function SlideVisual({ type }: { type: Slide['visualType'] }) {
             </svg>
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-gold-300">ADVANCED PRIVACY</p>
-              <p className="text-[9px] text-white/50">You're in complete control</p>
+              <p className="text-[9px] text-white/60">You're in complete control</p>
             </div>
           </div>
           <div className="flex items-center gap-3 rounded-xl bg-black/60 p-3.5 backdrop-blur-md border border-white/5">
@@ -316,7 +316,7 @@ function SlideVisual({ type }: { type: Slide['visualType'] }) {
             </svg>
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-gold-300">SAFE &amp; SECURE</p>
-              <p className="text-[9px] text-white/50">We verify our premium community</p>
+              <p className="text-[9px] text-white/60">We verify our premium community</p>
             </div>
           </div>
         </div>
@@ -422,7 +422,7 @@ function SlideVisual({ type }: { type: Slide['visualType'] }) {
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center pt-2">
-          <span className="text-[10px] font-semibold tracking-[0.25em] text-gold-300/70 uppercase">LEVEL</span>
+          <span className="text-[10px] font-semibold tracking-[0.25em] text-gold-300 uppercase">LEVEL</span>
           <span className="text-4xl font-light tracking-tight text-white font-display">18</span>
         </div>
       </div>
@@ -443,7 +443,7 @@ function SlideVisual({ type }: { type: Slide['visualType'] }) {
             <div className="flex size-10 items-center justify-center rounded-full border border-gold-400/20 bg-black/40 text-lg mb-1">
               {item.icon}
             </div>
-            <span className="text-[8px] font-bold tracking-wider text-white/50">{item.label}</span>
+            <span className="text-[8px] font-bold tracking-wider text-white/60">{item.label}</span>
           </div>
         ))}
       </div>

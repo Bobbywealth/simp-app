@@ -36,14 +36,14 @@ export default function ResetPassword() {
         <SimpLogo size={58} variant="emblem" />
         <h1 className="display-heading mt-5 text-3xl font-light">Choose a new password</h1>
         {!token ? (
-          <p className="mt-5 text-sm text-red-200">This reset link is incomplete.</p>
+          <p className="mt-5 text-sm text-red-700">This reset link is incomplete.</p>
         ) : success ? (
-          <div className="mt-7 rounded-2xl border border-green-400/20 bg-green-500/10 p-5 text-sm text-green-100">Your password is updated. All previous sessions were signed out.</div>
+          <div className="mt-7 rounded-2xl border border-green-400/20 bg-green-500/10 p-5 text-sm text-green-700">Your password is updated. All previous sessions were signed out.</div>
         ) : (
           <form onSubmit={submit} className="mt-8 space-y-5 text-left">
             <Input label="New password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} helperText="10+ characters with uppercase, lowercase, and a number" required />
             <Input label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} required />
-            {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
             <Button type="submit" loading={loading}>Update password</Button>
           </form>
         )}

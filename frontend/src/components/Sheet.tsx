@@ -19,7 +19,7 @@ const SPRING = { type: 'spring' as const, stiffness: 300, damping: 30 };
 /**
  * iOS-style bottom sheet.
  * - Slides up from the bottom with a spring
- * - Backdrop is blurred 12px + rgba(0,0,0,0.5)
+ * - Backdrop is blurred 12px + rgba(15,23,42,0.35)
  * - Drag handle at the top; drag down > 30% of sheet height to dismiss
  * - Esc closes; backdrop click closes
  * - Focus trap: focuses the first focusable element on open
@@ -89,7 +89,7 @@ export function Sheet({ open, onClose, title, hideHandle, maxHeightPct = 0.92, c
           <motion.div
             className="absolute inset-0"
             style={{
-              background: 'rgba(0,0,0,0.5)',
+              background: 'rgba(15,23,42,0.35)',
               backdropFilter: 'blur(12px)',
               WebkitBackdropFilter: 'blur(12px)',
             }}

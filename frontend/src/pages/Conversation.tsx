@@ -315,7 +315,7 @@ export default function Conversation() {
             </div>
             <div className="min-w-0">
               <h1 className="truncate font-serif text-lg">{conversation.otherUser.displayName}</h1>
-              <p className={`text-[10px] ${online ? 'text-green-300' : 'text-white/35'}`}>{typing ? 'Typing…' : online ? 'Here now' : 'Your connection'}</p>
+              <p className={`text-[10px] ${online ? 'text-green-700' : 'text-white/60'}`}>{typing ? 'Typing…' : online ? 'Here now' : 'Your connection'}</p>
             </div>
           </button>
           <button type="button" onClick={() => setShowActions(true)} className="flex h-11 w-11 items-center justify-center rounded-full text-white/65 hover:bg-white/5" aria-label="Conversation actions">
@@ -344,11 +344,11 @@ export default function Conversation() {
             <h2 className="display-heading mt-1 text-2xl font-light text-white">
               Say something only {conversation.otherUser.displayName.split(' ')[0]} would notice.
             </h2>
-            <p className="mt-2 text-[11px] leading-relaxed text-white/55">
+            <p className="mt-2 text-[11px] leading-relaxed text-white/60">
               A shared yes brought you here. Notice something specific, ask a real question, and leave room for a reply.
             </p>
           </div>
-          <p className="mb-6 text-center text-[10px] leading-relaxed text-white/30">
+          <p className="mb-6 text-center text-[10px] leading-relaxed text-white/60">
             Keep it kind. Never send money or sensitive information.
           </p>
           <div className="space-y-2">
@@ -357,13 +357,13 @@ export default function Conversation() {
               const showDate = index === 0 || new Date(messages[index - 1]!.createdAt).toDateString() !== new Date(message.createdAt).toDateString();
               return (
                 <div key={message.id}>
-                  {showDate && <p className="my-4 text-center text-[10px] uppercase tracking-[0.16em] text-white/25">{formatDate(message.createdAt)}</p>}
+                  {showDate && <p className="my-4 text-center text-[10px] uppercase tracking-[0.16em] text-white/60">{formatDate(message.createdAt)}</p>}
                   <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                     <div className={`max-w-[82%] rounded-[1.25rem] px-4 py-3 ${mine ? 'rounded-br-sm bg-gradient-to-br from-gold-300 to-gold-500 text-black' : 'rounded-bl-sm bg-white/[0.08] text-white'}`}>
                       <p className={`whitespace-pre-wrap break-words text-[15px] leading-snug ${message.deletedAt ? 'italic opacity-55' : ''}`}>
                         {message.deletedAt ? 'Message removed' : message.body}
                       </p>
-                      <div className={`mt-1 flex items-center justify-end gap-1 text-[9px] ${mine ? 'text-black/55' : 'text-white/35'}`}>
+                      <div className={`mt-1 flex items-center justify-end gap-1 text-[9px] ${mine ? 'text-black/55' : 'text-white/60'}`}>
                         <span>{new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
                         {mine && <span>{message.readAt ? 'Read' : message.deliveredAt ? 'Delivered' : message.id.startsWith('pending:') ? 'Sending' : 'Sent'}</span>}
                       </div>
@@ -373,18 +373,18 @@ export default function Conversation() {
               );
             })}
           </div>
-          {typing && <p className="mt-2 text-xs text-white/35">{conversation.otherUser.displayName} is typing…</p>}
+          {typing && <p className="mt-2 text-xs text-white/60">{conversation.otherUser.displayName} is typing…</p>}
         </div>
       </div>
 
       {error && (
         <div className="mx-auto w-full max-w-md px-4">
-          <div role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error}</div>
+          <div role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-xs text-red-700">{error}</div>
         </div>
       )}
       {actionStatus && (
         <div className="mx-auto w-full max-w-md px-4">
-          <div role="status" className="rounded-xl border border-green-400/25 bg-green-500/10 px-3 py-2 text-xs text-green-100">{actionStatus}</div>
+          <div role="status" className="rounded-xl border border-green-400/25 bg-green-500/10 px-3 py-2 text-xs text-green-700">{actionStatus}</div>
         </div>
       )}
       <form onSubmit={handleSend} className="border-t border-white/[0.08] bg-ink-950/95 px-3 pb-safe backdrop-blur-xl">
@@ -416,8 +416,8 @@ export default function Conversation() {
             <motion.div initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} onClick={(event) => event.stopPropagation()} className="w-full max-w-md rounded-t-3xl border-t border-white/10 bg-ink-900 p-5 pb-safe">
               <div className="mx-auto mb-5 h-1 w-12 rounded-full bg-white/20" />
               <button type="button" onClick={() => { setShowActions(false); setShowReport(true); }} className="w-full border-b border-white/[0.08] px-2 py-4 text-left text-sm text-white/85">Report this person</button>
-              <button type="button" onClick={() => void handleBlock()} className="w-full border-b border-white/[0.08] px-2 py-4 text-left text-sm text-red-300">Block this person</button>
-              <button type="button" onClick={() => void handleUnmatch()} className="w-full px-2 py-4 text-left text-sm text-red-300">Unmatch</button>
+              <button type="button" onClick={() => void handleBlock()} className="w-full border-b border-white/[0.08] px-2 py-4 text-left text-sm text-red-700">Block this person</button>
+              <button type="button" onClick={() => void handleUnmatch()} className="w-full px-2 py-4 text-left text-sm text-red-700">Unmatch</button>
               <button type="button" onClick={() => setShowActions(false)} className="mt-3 w-full rounded-full border border-white/10 py-3 text-xs uppercase tracking-[0.18em] text-white/60">Cancel</button>
             </motion.div>
           </div>
@@ -435,7 +435,7 @@ export default function Conversation() {
                 ))}
               </div>
               <button type="button" onClick={() => void handleReport()} className="mt-5 w-full rounded-full bg-red-500 py-3 text-xs font-semibold uppercase tracking-[0.18em] text-white">Submit report</button>
-              <button type="button" onClick={() => setShowReport(false)} className="mt-2 w-full py-3 text-xs uppercase tracking-[0.18em] text-white/45">Cancel</button>
+              <button type="button" onClick={() => setShowReport(false)} className="mt-2 w-full py-3 text-xs uppercase tracking-[0.18em] text-white/60">Cancel</button>
             </motion.div>
           </div>
         )}

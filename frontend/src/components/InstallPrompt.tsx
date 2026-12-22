@@ -141,7 +141,7 @@ export function InstallPrompt() {
               <button
                 type="button"
                 onClick={dismiss}
-                className="flex min-h-11 min-w-11 items-center justify-center rounded-full p-2 text-white/50 hover:bg-white/5 hover:text-white"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-full p-2 text-white/60 hover:bg-white/5 hover:text-white"
                 aria-label="Dismiss"
               >
                 <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2">

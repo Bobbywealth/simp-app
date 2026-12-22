@@ -131,7 +131,7 @@ export default function MatchDetail() {
           </div>
         )}
 
-        <div className="px-6 pt-5"><div className="flex items-center justify-between border-y border-white/10 py-3 text-[10px] uppercase tracking-[0.17em] text-white/45"><span>{u.isVerified ? '✓ Verified profile' : 'Profile connection'}</span><span>Photos unlocked</span></div></div>
+        <div className="px-6 pt-5"><div className="flex items-center justify-between border-y border-white/10 py-3 text-[10px] uppercase tracking-[0.17em] text-white/60"><span>{u.isVerified ? '✓ Verified profile' : 'Profile connection'}</span><span>Photos unlocked</span></div></div>
 
         {(match.myNote || match.theirNote) && (
           <section className="mt-8 px-6">
@@ -223,13 +223,13 @@ export default function MatchDetail() {
           </button>
           <button
             onClick={() => setShowReportSheet(true)}
-            className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/40 hover:text-white/60"
+            className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/60 hover:text-white/60"
           >
             Report or block
           </button>
           <button
             onClick={() => setShowUnmatchConfirm(true)}
-            className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/40 hover:text-white/60"
+            className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/60 hover:text-white/60"
           >
             Unmatch
           </button>
@@ -302,7 +302,7 @@ export default function MatchDetail() {
             <div className="mt-4 border-t border-white/10 pt-4">
               <button
                 onClick={handleBlock}
-                className="w-full rounded-full border border-red-400/30 bg-red-500/10 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-red-300"
+                className="w-full rounded-full border border-red-400/30 bg-red-500/10 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-red-700"
               >
                 Block {u.displayName}
               </button>
@@ -310,7 +310,7 @@ export default function MatchDetail() {
 
             <button
               onClick={() => setShowReportSheet(false)}
-              className="mt-4 w-full py-2 text-xs uppercase tracking-[0.2em] text-white/40 hover:text-white/60"
+              className="mt-4 w-full py-2 text-xs uppercase tracking-[0.2em] text-white/60 hover:text-white/60"
             >
               Cancel
             </button>
@@ -319,7 +319,7 @@ export default function MatchDetail() {
       )}
 
       {reportStatus && (
-        <div className="fixed bottom-24 left-0 right-0 mx-auto max-w-xs rounded-full border border-green-400/40 bg-green-900/60 px-4 py-2 text-center text-xs text-green-200">
+        <div className="fixed bottom-24 left-0 right-0 mx-auto max-w-xs rounded-full border border-green-300 bg-green-50 px-4 py-2 text-center text-xs text-green-700">
           {reportStatus}
         </div>
       )}

@@ -243,7 +243,7 @@ export default function ExperienceDetail() {
 
         {detail && !loading && (
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
-            <div className="relative aspect-[16/10] overflow-hidden rounded-2xl border border-white/10">
+            <div className="simp-dark relative aspect-[16/10] overflow-hidden rounded-2xl border border-white/10">
               {detail.imageUrl ? (
                 <img
                   src={detail.imageUrl}
@@ -255,7 +255,7 @@ export default function ExperienceDetail() {
                 />
               ) : null}
               <div className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${categoryGradient(detail.category)} ${detail.imageUrl ? 'absolute inset-0 -z-10' : ''}`}>
-                <span className="text-sm font-semibold uppercase tracking-[0.3em] text-gold-200/70">
+                <span className="text-sm font-semibold uppercase tracking-[0.3em] text-gold-200">
                   {EXPERIENCE_CATEGORY_LABELS[detail.category]}
                 </span>
               </div>
@@ -303,12 +303,12 @@ export default function ExperienceDetail() {
               </p>
             )}
 
-            {!detail.isHost && detail.myRequest?.status !== 'APPROVED' && <p className="rounded-xl border border-white/10 p-4 text-xs leading-relaxed text-white/55">Exact venue and arrival details are shared after the host approves your request.</p>}
+            {!detail.isHost && detail.myRequest?.status !== 'APPROVED' && <p className="rounded-xl border border-white/10 p-4 text-xs leading-relaxed text-white/60">Exact venue and arrival details are shared after the host approves your request.</p>}
             {detail.venue && (
               <div className="mt-4 flex items-start gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
                 <span className="text-gold-200">📍</span>
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40">Meeting spot</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/60">Meeting spot</p>
                   <p className="mt-1 text-sm text-white/85">{detail.venue}</p>
                 </div>
               </div>
@@ -316,7 +316,7 @@ export default function ExperienceDetail() {
 
             {detail.logistics && (
               <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40">Good to know</p>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/60">Good to know</p>
                 <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-white/75">{detail.logistics}</p>
               </div>
             )}
@@ -355,7 +355,7 @@ export default function ExperienceDetail() {
             )}
 
             {actionError && (
-              <p className="mt-4 rounded-xl border border-red-300/30 bg-red-300/10 px-4 py-3 text-xs text-red-200" role="alert">
+              <p className="mt-4 rounded-xl border border-red-300/30 bg-red-300/10 px-4 py-3 text-xs text-red-700" role="alert">
                 {actionError}
               </p>
             )}
@@ -434,12 +434,12 @@ function HostControls({
       </div>
 
       {requestsError ? (
-        <p className="mt-3 text-sm text-red-300/80">
+        <p className="mt-3 text-sm text-red-700">
           Couldn't load requests. Pull to refresh or try again.
         </p>
       ) : (
         requests.length === 0 && (
-          <p className="mt-3 text-sm text-white/50">
+          <p className="mt-3 text-sm text-white/60">
             No requests yet. Share your experience to fill the seats.
           </p>
         )
@@ -467,7 +467,7 @@ function HostControls({
                   {req.requester.displayName}
                   {req.requester.age ? `, ${req.requester.age}` : ''}
                 </p>
-                <p className="text-[11px] text-white/45">
+                <p className="text-[11px] text-white/60">
                   {new Date(req.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                 </p>
               </div>
@@ -501,14 +501,14 @@ function HostControls({
           <div key={req.id} className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
             <span className="truncate text-sm text-white/60">{req.requester.displayName}</span>
             <div className="flex items-center gap-3">
-              <span className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${req.status === 'APPROVED' ? 'text-emerald-300' : 'text-white/40'}`}>
+              <span className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${req.status === 'APPROVED' ? 'text-emerald-700' : 'text-white/60'}`}>
                 {req.status.charAt(0) + req.status.slice(1).toLowerCase()}
               </span>
               {req.status === 'APPROVED' && (
                 <button
                   onClick={() => onRemove(req.id)}
                   disabled={actingRequestId === req.id}
-                  className="text-[10px] font-semibold uppercase tracking-[0.16em] text-red-300/70 hover:text-red-200 disabled:opacity-50"
+                  className="text-[10px] font-semibold uppercase tracking-[0.16em] text-red-700 hover:text-red-700 disabled:opacity-50"
                 >
                   {actingRequestId === req.id ? 'Removing…' : 'Remove'}
                 </button>
@@ -522,7 +522,7 @@ function HostControls({
         <button
           onClick={onCancel}
           disabled={cancelling}
-          className="mt-6 w-full rounded-full border border-red-300/30 py-3 text-xs font-semibold uppercase tracking-[0.18em] text-red-200 transition hover:bg-red-300/10 disabled:opacity-50"
+          className="mt-6 w-full rounded-full border border-red-300/30 py-3 text-xs font-semibold uppercase tracking-[0.18em] text-red-700 transition hover:bg-red-300/10 disabled:opacity-50"
         >
           {cancelling ? 'Cancelling…' : 'Cancel experience'}
         </button>
@@ -558,7 +558,7 @@ function GuestControls({
   if (closed) {
     return (
       <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-center">
-        <p className="text-sm text-white/55">
+        <p className="text-sm text-white/60">
           This experience is {detail.status === 'CANCELLED' ? 'cancelled' : 'over'}.
         </p>
       </div>
@@ -576,7 +576,7 @@ function GuestControls({
         <button
           onClick={onWithdraw}
           disabled={submitting}
-          className="mt-4 text-xs uppercase tracking-[0.16em] text-white/45 underline-offset-4 hover:text-white/70 hover:underline disabled:opacity-50"
+          className="mt-4 text-xs uppercase tracking-[0.16em] text-white/60 underline-offset-4 hover:text-white/70 hover:underline disabled:opacity-50"
         >
           {submitting ? 'Working…' : 'Give up my spot'}
         </button>
@@ -594,7 +594,7 @@ function GuestControls({
         <button
           onClick={onWithdraw}
           disabled={submitting}
-          className="mt-4 text-xs uppercase tracking-[0.16em] text-white/45 underline-offset-4 hover:text-white/70 hover:underline disabled:opacity-50"
+          className="mt-4 text-xs uppercase tracking-[0.16em] text-white/60 underline-offset-4 hover:text-white/70 hover:underline disabled:opacity-50"
         >
           {submitting ? 'Working…' : 'Withdraw request'}
         </button>
@@ -630,7 +630,7 @@ function GuestControls({
   if (full) {
     return (
       <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-center">
-        <p className="text-sm text-white/55">This experience is full.</p>
+        <p className="text-sm text-white/60">This experience is full.</p>
       </div>
     );
   }
@@ -641,7 +641,7 @@ function GuestControls({
         <Button onClick={onOpenForm} className="py-4 text-xs font-bold uppercase tracking-[0.2em]">
           Request to join
         </Button>
-        <p className="mt-3 text-center text-[11px] text-white/45">
+        <p className="mt-3 text-center text-[11px] text-white/60">
           The host reviews every request personally.
         </p>
       </div>
@@ -662,7 +662,7 @@ function GuestControls({
         maxLength={500}
         rows={4}
       />
-      <p className="mt-1 text-right text-[11px] text-white/40">{note.length}/500</p>
+      <p className="mt-1 text-right text-[11px] text-white/60">{note.length}/500</p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button
           onClick={onCloseForm}
@@ -704,7 +704,7 @@ function ReportExperienceButton({ experienceId }: { experienceId: string }) {
 
   if (done) {
     return (
-      <p className="mt-6 text-center text-xs text-white/40">
+      <p className="mt-6 text-center text-xs text-white/60">
         Thanks — our team will review this experience.
       </p>
     );
@@ -715,7 +715,7 @@ function ReportExperienceButton({ experienceId }: { experienceId: string }) {
       {!open ? (
         <button
           onClick={() => setOpen(true)}
-          className="text-xs text-white/35 underline decoration-white/20 underline-offset-4 hover:text-white/60"
+          className="text-xs text-white/60 underline decoration-white/20 underline-offset-4 hover:text-white/60"
         >
           Report this experience
         </button>
@@ -741,7 +741,7 @@ function ReportExperienceButton({ experienceId }: { experienceId: string }) {
             maxLength={1000}
             rows={3}
           />
-          {error && <p className="mt-2 text-xs text-red-300" role="alert">{error}</p>}
+          {error && <p className="mt-2 text-xs text-red-700" role="alert">{error}</p>}
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               onClick={() => { setOpen(false); setReason(''); setDetails(''); }}
@@ -824,7 +824,7 @@ function PlanSection({
             Group chat
           </button>
         </div>
-        <p className="mt-2 text-sm text-white/55">Guests will show up here as the host approves them.</p>
+        <p className="mt-2 text-sm text-white/60">Guests will show up here as the host approves them.</p>
       </section>
     );
   }
@@ -852,7 +852,7 @@ function PlanSection({
                   {person.displayName ?? 'Guest'}
                   {person.age ? `, ${person.age}` : ''}
                 </p>
-                <p className="text-[11px] uppercase tracking-[0.14em] text-white/40">
+                <p className="text-[11px] uppercase tracking-[0.14em] text-white/60">
                   {matchId ? "It's a match" : person.isHost ? 'Host' : 'Guest'}
                 </p>
               </div>
@@ -898,12 +898,12 @@ function PlanSection({
           );
         })}
       </ul>
-      <p className="mt-4 text-xs leading-relaxed text-white/45">
+      <p className="mt-4 text-xs leading-relaxed text-white/60">
         {seeAgainOpen
           ? 'Pick anyone you would like to see again. It stays private: they only find out if they pick you too, and then you match.'
           : 'After the plan you can privately pick who you would like to see again. If it is mutual, you match.'}
       </p>
-      {error && <p role="alert" className="mt-2 text-xs text-red-200">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
     </section>
   );
 }

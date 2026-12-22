@@ -14,6 +14,7 @@ export default function Welcome() {
         className="absolute inset-0 h-full w-full object-cover"
       />
       <div className="absolute inset-0 bg-gradient-to-r from-black via-black/35 to-transparent" />
+      <div className="absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-black/85 to-transparent" />
       <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black via-black/45 to-transparent" />
 
       <main className="relative z-10 flex w-full flex-col justify-between px-6 pb-safe pt-safe sm:px-10">
@@ -24,7 +25,7 @@ export default function Welcome() {
           className="flex items-center justify-between pt-5"
         >
           <SimpLogo size={48} variant="emblem" />
-          <p className="rounded-full border border-white/15 bg-black/35 px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-gold-200 backdrop-blur-md">
+          <p className="rounded-full border border-white/15 bg-black/80 px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[0.2em] text-gold-200 backdrop-blur-md">
             Private by design
           </p>
         </motion.div>
@@ -84,7 +85,7 @@ export default function Welcome() {
           >
             Log in
           </button>
-          <p className="px-2 pb-1 text-center text-[9px] leading-relaxed text-white/45">
+          <p className="px-2 pb-1 text-center text-[9px] leading-relaxed text-white/60">
             Thoughtful introductions. Quiet verification. You set the pace.
           </p>
         </motion.div>

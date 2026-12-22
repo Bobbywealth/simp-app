@@ -33,7 +33,7 @@ export default function VerifyEmail() {
         <SimpLogo size={64} variant="emblem" />
         <h1 className="display-heading mt-6 text-3xl font-light">Email verification</h1>
         {state === 'loading' && <div className="mx-auto mt-7 h-8 w-8 animate-spin rounded-full border-2 border-gold-400 border-t-transparent" />}
-        <p className={`mt-6 text-sm leading-relaxed ${state === 'error' ? 'text-red-200' : state === 'success' ? 'text-green-100' : 'text-white/55'}`}>{message}</p>
+        <p className={`mt-6 text-sm leading-relaxed ${state === 'error' ? 'text-red-700' : state === 'success' ? 'text-green-700' : 'text-white/60'}`}>{message}</p>
         {state !== 'loading' && (
           <Link to={state === 'success' ? '/profile-setup' : '/login'} className="btn-gold mt-7 inline-block px-7 py-3 text-xs font-semibold uppercase tracking-[0.18em]">
             {state === 'success' ? 'Continue setup' : 'Return to sign in'}

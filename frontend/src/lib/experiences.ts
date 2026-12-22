@@ -61,10 +61,10 @@ export function formatExperiencePrice(
 }
 
 const STATUS_STYLES: Record<ExperienceStatus, string> = {
-  OPEN: 'border-emerald-300/30 bg-emerald-300/10 text-emerald-200',
-  FULL: 'border-sky-300/30 bg-sky-300/10 text-sky-200',
-  CANCELLED: 'border-red-300/30 bg-red-300/10 text-red-200',
-  COMPLETED: 'border-white/15 bg-white/5 text-white/50',
+  OPEN: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+  FULL: 'border-sky-300 bg-sky-50 text-sky-800',
+  CANCELLED: 'border-red-300 bg-red-50 text-red-800',
+  COMPLETED: 'border-slate-300 bg-slate-100 text-slate-700',
 };
 
 export function experienceStatusStyle(status: ExperienceStatus): string {
@@ -77,15 +77,15 @@ export function experienceStatusLabel(status: ExperienceStatus): string {
 
 /** Gradient fallback backgrounds per category for cards without images. */
 const CATEGORY_GRADIENTS: Record<ExperienceCategory, string> = {
-  DINNER: 'from-amber-900/80 via-ink-900 to-ink-950',
-  DRINKS: 'from-fuchsia-900/70 via-ink-900 to-ink-950',
-  EVENT: 'from-indigo-900/70 via-ink-900 to-ink-950',
-  CONCERT: 'from-purple-900/80 via-ink-900 to-ink-950',
-  TRAVEL: 'from-sky-900/70 via-ink-900 to-ink-950',
-  SHOPPING: 'from-rose-900/70 via-ink-900 to-ink-950',
-  ADVENTURE: 'from-emerald-900/70 via-ink-900 to-ink-950',
-  VIP: 'from-yellow-800/60 via-ink-900 to-ink-950',
-  OTHER: 'from-ink-800 via-ink-900 to-ink-950',
+  DINNER: 'from-amber-200/80 via-ink-900 to-ink-950',
+  DRINKS: 'from-fuchsia-200/80 via-ink-900 to-ink-950',
+  EVENT: 'from-indigo-200/80 via-ink-900 to-ink-950',
+  CONCERT: 'from-purple-200/80 via-ink-900 to-ink-950',
+  TRAVEL: 'from-sky-200/80 via-ink-900 to-ink-950',
+  SHOPPING: 'from-rose-200/80 via-ink-900 to-ink-950',
+  ADVENTURE: 'from-emerald-200/80 via-ink-900 to-ink-950',
+  VIP: 'from-yellow-200/80 via-ink-900 to-ink-950',
+  OTHER: 'from-ink-700 via-ink-900 to-ink-950',
 };
 
 export function categoryGradient(category: ExperienceCategory): string {

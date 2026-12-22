@@ -236,9 +236,9 @@ export default function SelfieCapture({ onComplete, onCancel, busy }: SelfieCapt
 
   if (permissionState === 'denied') {
     return (
-      <div className="rounded-2xl border border-red-400/30 bg-red-500/10 p-5 text-sm text-red-100">
+      <div className="rounded-2xl border border-red-400/30 bg-red-500/10 p-5 text-sm text-red-700">
         <p className="font-medium">Camera unavailable</p>
-        <p className="mt-2 text-xs text-red-200/80">
+        <p className="mt-2 text-xs text-red-700">
           {permissionError ?? 'Allow camera access in your browser settings to take a verification selfie.'}
         </p>
         {onCancel && (
@@ -253,7 +253,7 @@ export default function SelfieCapture({ onComplete, onCancel, busy }: SelfieCapt
   if (preview) {
     return (
       <div className="space-y-4">
-        <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-black-700/70">
+        <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-black/30">
           <img
             src={preview.url}
             alt="Captured selfie preview"
@@ -278,7 +278,7 @@ export default function SelfieCapture({ onComplete, onCancel, busy }: SelfieCapt
         </button>
         <button
           type="button"
-          className="w-full py-2 text-[10px] uppercase tracking-[0.2em] text-white/40"
+          className="w-full py-2 text-[10px] uppercase tracking-[0.2em] text-white/60"
           onClick={handleRetake}
           disabled={busy}
         >
@@ -294,14 +294,14 @@ export default function SelfieCapture({ onComplete, onCancel, busy }: SelfieCapt
     // activeIndex reaches POSE_SEQUENCE.length. Defensive fallback so the
     // render still produces a stable DOM node if state ever drifts.
     return (
-      <div className="rounded-2xl border border-white/[0.08] bg-black-700/60 p-6 text-center text-sm text-white/60">
+      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.04] p-6 text-center text-sm text-white/60">
         Preparing next pose…
       </div>
     );
   }
   return (
     <div className="space-y-4">
-      <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-black-700/70">
+      <div className="simp-dark relative overflow-hidden rounded-2xl border border-white/[0.08] bg-black/70">
         <video
           ref={videoRef}
           autoPlay
@@ -314,12 +314,12 @@ export default function SelfieCapture({ onComplete, onCancel, busy }: SelfieCapt
           <div className="text-4xl">{active.emoji}</div>
           <p className="mt-2 text-xs font-medium uppercase tracking-[0.2em] text-gold">{active.label}</p>
           <p className="mt-1 text-[11px] text-white/70">{active.instruction}</p>
-          <p className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/50">
+          <p className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/60">
             Pose {activeIndex + 1} / {POSE_SEQUENCE.length}
           </p>
         </div>
       </div>
-      {captureError && <p className="text-xs text-red-300" role="alert">{captureError}</p>}
+      {captureError && <p className="text-xs text-red-700" role="alert">{captureError}</p>}
       <button
         type="button"
         className="btn-gold-outline w-full py-3 text-[10px] uppercase tracking-[0.2em]"
@@ -331,7 +331,7 @@ export default function SelfieCapture({ onComplete, onCancel, busy }: SelfieCapt
       {onCancel && (
         <button
           type="button"
-          className="w-full py-2 text-[10px] uppercase tracking-[0.2em] text-white/40"
+          className="w-full py-2 text-[10px] uppercase tracking-[0.2em] text-white/60"
           onClick={onCancel}
           disabled={busy}
         >
