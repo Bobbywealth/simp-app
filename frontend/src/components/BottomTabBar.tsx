@@ -29,7 +29,7 @@ export function BottomTabBar({ messageCount = 0 }: { messageCount?: number }) {
               aria-label={`${tab.label}${badge ? `, ${badge} unread` : ''}`}
               end={tab.to === '/profile'}
               className={({ isActive }) =>
-                `relative flex min-h-[62px] flex-col items-center justify-center gap-1 text-[9px] font-semibold uppercase tracking-[0.14em] transition duration-300 active:scale-95 ${isActive ? 'text-gold-200' : 'text-white/42 hover:text-white/80'}`
+                `relative flex min-h-[62px] flex-col items-center justify-center gap-1 text-[9px] font-semibold uppercase tracking-[0.14em] transition duration-300 active:scale-95 ${isActive ? 'text-gold-200' : 'text-white/60 hover:text-white/80'}`
               }
             >
               {({ isActive }) => (

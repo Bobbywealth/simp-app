@@ -34,11 +34,11 @@ export default function ForgotPassword() {
         <div className="gold-divider mt-4 !mx-0" />
         <p className="mt-4 text-sm leading-relaxed text-white/60">Enter your account email. If it matches an account, we’ll send a secure link that expires in 30 minutes.</p>
         {message ? (
-          <div className="mt-8 rounded-2xl border border-green-400/20 bg-green-500/10 p-5 text-sm text-green-100" role="status">{message}</div>
+          <div className="mt-8 rounded-2xl border border-green-400/20 bg-green-500/10 p-5 text-sm text-green-700" role="status">{message}</div>
         ) : (
           <form onSubmit={submit} className="mt-8 space-y-5">
             <Input label="Email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
-            {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
             <Button type="submit" loading={loading}>Send reset link</Button>
           </form>
         )}

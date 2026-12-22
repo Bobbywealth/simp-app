@@ -36,7 +36,7 @@ export default function Matches() {
     <div className="relative min-h-screen overflow-hidden bg-ink-950 text-white">
       <div className="pointer-events-none absolute inset-0 bg-ink-radial" />
       <header className="relative z-10 mx-auto flex w-full max-w-2xl items-center justify-between px-6 pt-safe pt-6">
-        <button onClick={() => navigate('/home')} className="text-xs font-medium uppercase tracking-[0.2em] text-white/55 transition hover:text-white">‹ Back</button>
+        <button onClick={() => navigate('/home')} className="text-xs font-medium uppercase tracking-[0.2em] text-white/60 transition hover:text-white">‹ Back</button>
         <p className="text-[10px] font-semibold uppercase tracking-[0.3em] text-gold-300">Your matches</p>
         <span className="w-12" />
       </header>
@@ -59,8 +59,8 @@ export default function Matches() {
               </div>
             </section>
             <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
-              <p className="text-xs text-white/50">{matches.length}{hasMore ? '+' : ''} {matches.length === 1 ? 'match' : 'matches'}</p>
-              <p className="text-[10px] uppercase tracking-[0.2em] text-white/35">Take your time</p>
+              <p className="text-xs text-white/60">{matches.length}{hasMore ? '+' : ''} {matches.length === 1 ? 'match' : 'matches'}</p>
+              <p className="text-[10px] uppercase tracking-[0.2em] text-white/60">Take your time</p>
             </div>
             <ul className="grid gap-5 sm:grid-cols-2">
               {matches.map((m, index) => <MatchInvitation key={m.matchId} match={m} index={index} onOpen={() => navigate(`/matches/${m.matchId}`)} />)}
@@ -80,8 +80,8 @@ function MatchInvitation({ match, index, onOpen }: { match: MatchSummary; index:
   return (
     <motion.li initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * 0.06, 0.3) }}>
       <button onClick={onOpen} className="group block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-400">
-        <div className="relative aspect-[4/4.4] overflow-hidden rounded-[1.65rem] bg-ink-800">
-          {photo ? <img src={photo} alt={otherUser.displayName} className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" /> : <div className="flex h-full items-center justify-center bg-ink-800 font-display text-7xl text-gold-200/50" aria-label="No profile photo">{otherUser.displayName.slice(0,1)}</div>}
+        <div className="simp-dark relative aspect-[4/4.4] overflow-hidden rounded-[1.65rem] bg-ink-800">
+          {photo ? <img src={photo} alt={otherUser.displayName} className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]" /> : <div className="flex h-full items-center justify-center bg-ink-800 font-display text-7xl text-gold-200" aria-label="No profile photo">{otherUser.displayName.slice(0,1)}</div>}
           <div className="absolute inset-0 bg-gradient-to-t from-ink-950 via-ink-950/10 to-transparent" />
           <div className="absolute inset-x-0 bottom-0 p-5">
             <div className="flex items-end justify-between gap-3">
@@ -102,5 +102,5 @@ function MatchesSkeleton() { return <div className="space-y-5"><div className="h
 
 function EmptyMatches() {
   const navigate = useNavigate();
-  return <div className="flex flex-col items-center py-24 text-center"><SimpLogo size={64} variant="emblem" /><p className="mt-7 text-[10px] font-semibold uppercase tracking-[0.26em] text-gold-300">The room is still open</p><h2 className="display-heading mt-3 max-w-sm text-3xl font-light">Matches start with a plan.</h2><p className="mt-3 max-w-xs text-sm leading-relaxed text-white/55">Join an experience, meet the people on it, then say who you would like to see again. When it is mutual, they appear here.</p><button onClick={() => navigate('/discover')} className="btn-gold mt-7 px-6 py-3 text-xs font-medium uppercase tracking-[0.18em]">Browse experiences</button></div>;
+  return <div className="flex flex-col items-center py-24 text-center"><SimpLogo size={64} variant="emblem" /><p className="mt-7 text-[10px] font-semibold uppercase tracking-[0.26em] text-gold-300">The room is still open</p><h2 className="display-heading mt-3 max-w-sm text-3xl font-light">Matches start with a plan.</h2><p className="mt-3 max-w-xs text-sm leading-relaxed text-white/60">Join an experience, meet the people on it, then say who you would like to see again. When it is mutual, they appear here.</p><button onClick={() => navigate('/discover')} className="btn-gold mt-7 px-6 py-3 text-xs font-medium uppercase tracking-[0.18em]">Browse experiences</button></div>;
 }

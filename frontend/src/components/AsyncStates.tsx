@@ -33,7 +33,7 @@ export function AsyncError({ title = 'Something went wrong', message, onRetry, r
     >
       <span aria-hidden="true" className="text-3xl">⚠️</span>
       <h3 className="text-sm font-semibold text-white/85">{title}</h3>
-      <p className="max-w-xs text-xs leading-relaxed text-white/55">{message}</p>
+      <p className="max-w-xs text-xs leading-relaxed text-white/60">{message}</p>
       {onRetry && (
         <button
           type="button"
@@ -65,7 +65,7 @@ export function AsyncEmpty({ icon = '✨', title, description, ctaLabel, onCta }
     >
       <span aria-hidden="true" className="text-3xl">{icon}</span>
       <h3 className="text-sm font-semibold text-white/85">{title}</h3>
-      {description && <p className="max-w-xs text-xs leading-relaxed text-white/55">{description}</p>}
+      {description && <p className="max-w-xs text-xs leading-relaxed text-white/60">{description}</p>}
       {ctaLabel && onCta && (
         <button
           type="button"
@@ -91,8 +91,8 @@ export function AsyncLoading({ label = 'Loading…', compact = false }: AsyncLoa
       aria-live="polite"
       className={
         compact
-          ? 'flex items-center justify-center gap-2 px-4 py-2 text-xs text-white/55'
-          : 'flex flex-col items-center justify-center gap-3 px-6 py-10 text-xs text-white/55'
+          ? 'flex items-center justify-center gap-2 px-4 py-2 text-xs text-white/60'
+          : 'flex flex-col items-center justify-center gap-3 px-6 py-10 text-xs text-white/60'
       }
     >
       <span aria-hidden="true" className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-gold-400/30 border-t-gold-400" />

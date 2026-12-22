@@ -86,7 +86,7 @@ export default function MyExperiences() {
               key={t}
               onClick={() => setTab(t)}
               className={`rounded-full py-2.5 text-xs font-semibold uppercase tracking-[0.18em] transition ${
-                tab === t ? 'bg-gold-400 text-ink-950' : 'text-white/55 hover:text-white'
+                tab === t ? 'bg-gold-400 text-ink-950' : 'text-white/60 hover:text-white'
               }`}
             >
               {t === 'hosted' ? 'Hosting' : 'Joined'}
@@ -164,7 +164,7 @@ export default function MyExperiences() {
                     />
                   ) : null}
                   <div className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${categoryGradient(exp.category)} ${exp.imageUrl ? '-mt-20' : ''}`}>
-                      <span className="px-1 text-center text-[9px] font-semibold uppercase tracking-[0.18em] text-gold-200/70">
+                      <span className="px-1 text-center text-[9px] font-semibold uppercase tracking-[0.18em] text-gold-200">
                         {EXPERIENCE_CATEGORY_LABELS[exp.category]}
                       </span>
                     </div>
@@ -176,10 +176,10 @@ export default function MyExperiences() {
                       {experienceStatusLabel(exp.status)}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-white/55">
+                  <p className="mt-1 text-xs text-white/60">
                     {exp.city} · {formatExperienceDate(exp.startsAt)}
                   </p>
-                  <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-gold-200/80">
+                  <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-gold-200">
                     {exp.capacity ? `${exp.approvedCount}/${exp.capacity} spots` : `${exp.approvedCount} joined`}
                   </p>
                 </div>

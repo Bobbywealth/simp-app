@@ -135,7 +135,7 @@ export default function CreateExperience() {
                   className={`min-h-10 rounded-full border px-4 py-2 text-sm transition ${
                     category === opt.value
                       ? 'border-gold-400 bg-gold-400/15 text-gold-100'
-                      : 'border-white/10 text-white/55 hover:border-white/20'
+                      : 'border-white/10 text-white/60 hover:border-white/20'
                   }`}
                 >
                   {opt.label}
@@ -143,7 +143,7 @@ export default function CreateExperience() {
               ))}
             </div>
             {errors.category && (
-              <p className="mt-2 text-xs text-red-300" role="alert">{errors.category}</p>
+              <p className="mt-2 text-xs text-red-700" role="alert">{errors.category}</p>
             )}
           </div>
 
@@ -192,7 +192,7 @@ export default function CreateExperience() {
               >
                 +
               </button>
-              <span className="text-xs text-white/40">{MIN_CAPACITY}–{MAX_CAPACITY} guests</span>
+              <span className="text-xs text-white/60">{MIN_CAPACITY}–{MAX_CAPACITY} guests</span>
             </div>
           </div>
 
@@ -263,7 +263,7 @@ export default function CreateExperience() {
                   onError={() => setImageBroken(true)}
                 />
               ) : (
-                <p className="px-4 py-6 text-center text-xs text-red-300/70">
+                <p className="px-4 py-6 text-center text-xs text-red-700">
                   Couldn't load that image. Check the URL and try another.
                 </p>
               )}
@@ -271,7 +271,7 @@ export default function CreateExperience() {
           )}
 
           {submitError && (
-            <p className="rounded-xl border border-red-300/30 bg-red-300/10 px-4 py-3 text-xs text-red-200" role="alert">
+            <p className="rounded-xl border border-red-300/30 bg-red-300/10 px-4 py-3 text-xs text-red-700" role="alert">
               {submitError}
             </p>
           )}

@@ -70,7 +70,7 @@ export default function Messages() {
         <div className="pt-5">
           <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-gold-300">Connections</p>
           <h1 className="display-heading mt-1 text-4xl font-light leading-none">Correspondence</h1>
-          <p className="mt-2 max-w-xs text-sm leading-relaxed text-white/55">
+          <p className="mt-2 max-w-xs text-sm leading-relaxed text-white/60">
             A quieter place for the people you chose. Write back when you have something real to say.
           </p>
         </div>
@@ -100,7 +100,7 @@ export default function Messages() {
           <div className="flex flex-col items-center px-6 py-16 text-center">
             <SimpLogo size={58} variant="emblem" />
             <h2 className="display-heading mt-5 text-2xl font-light">A conversation starts with a match</h2>
-            <p className="mt-2 text-sm leading-relaxed text-white/55">Match with someone and start a conversation.</p>
+            <p className="mt-2 text-sm leading-relaxed text-white/60">Match with someone and start a conversation.</p>
             <button type="button" onClick={() => navigate('/discover')} className="btn-gold mt-6 px-7 py-3 text-xs font-semibold uppercase tracking-[0.18em]">
               Browse experiences
             </button>
@@ -132,7 +132,7 @@ export default function Messages() {
                         loading="lazy"
                       />
                     ) : (
-                      <div className="flex h-full items-center justify-center text-xl text-white/25">
+                      <div className="flex h-full items-center justify-center text-xl text-white/60">
                         {conversation.otherUser.displayName.slice(0, 1).toUpperCase()}
                       </div>
                     )}
@@ -143,12 +143,12 @@ export default function Messages() {
                       {conversation.otherUser.isVerified && (
                         <span className="flex h-4 w-4 items-center justify-center rounded-full bg-gold-400 text-[9px] font-bold text-black" aria-label="Verified profile">✓</span>
                       )}
-                      <span className="ml-auto shrink-0 text-[10px] text-white/35">
+                      <span className="ml-auto shrink-0 text-[10px] text-white/60">
                         {formatTime(conversation.latestMessage?.createdAt ?? conversation.updatedAt)}
                       </span>
                     </div>
                     <div className="mt-2 flex items-center gap-2">
-                      <p className={`min-w-0 flex-1 truncate text-sm ${conversation.unreadCount ? 'font-medium text-white/90' : 'text-white/45'}`}>
+                      <p className={`min-w-0 flex-1 truncate text-sm ${conversation.unreadCount ? 'font-medium text-white/90' : 'text-white/60'}`}>
                         {conversation.latestMessage
                           ? conversation.latestMessage.deletedAt
                             ? 'Message removed'

@@ -50,7 +50,7 @@ export default function BlockedUsers() {
         <button
           type="button"
           onClick={() => navigate(-1)}
-          className="mt-4 min-h-11 text-xs uppercase tracking-[0.18em] text-white/50"
+          className="mt-4 min-h-11 text-xs uppercase tracking-[0.18em] text-white/60"
         >
           Back
         </button>
@@ -65,7 +65,7 @@ export default function BlockedUsers() {
           <button
             type="button"
             onClick={() => setError(null)}
-            className="w-full rounded-xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-left text-xs text-red-100"
+            className="w-full rounded-xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-left text-xs text-red-700"
             role="alert"
           >
             {error}
@@ -74,7 +74,7 @@ export default function BlockedUsers() {
 
         {blocked.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.08] bg-black/25 p-8 text-center backdrop-blur-sm">
-            <p className="text-sm text-white/50">You have not blocked anyone.</p>
+            <p className="text-sm text-white/60">You have not blocked anyone.</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -90,13 +90,13 @@ export default function BlockedUsers() {
                     className="h-12 w-12 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-lg text-white/40">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-lg text-white/60">
                     ?
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{user.displayName}</p>
-                  <p className="text-xs text-white/40">
+                  <p className="text-xs text-white/60">
                     Blocked {formatRelative(user.createdAt)}
                   </p>
                 </div>

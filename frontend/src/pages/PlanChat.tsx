@@ -120,7 +120,7 @@ export default function PlanChat() {
         <span className="w-12" />
       </header>
 
-      {loading && <p className="p-8 text-center text-sm text-white/50">Loading…</p>}
+      {loading && <p className="p-8 text-center text-sm text-white/60">Loading…</p>}
       {error && !loading && <p role="alert" className="p-8 text-center text-sm text-white/60">{error}</p>}
 
       {!loading && !error && (
@@ -134,19 +134,19 @@ export default function PlanChat() {
             className="relative z-10 flex-1 space-y-3 overflow-y-auto px-4 py-4"
           >
             {hasMore && (
-              <button onClick={() => void loadOlder()} className="mx-auto block text-xs uppercase tracking-[0.16em] text-white/45 hover:text-white/70">
+              <button onClick={() => void loadOlder()} className="mx-auto block text-xs uppercase tracking-[0.16em] text-white/60 hover:text-white/70">
                 Earlier messages
               </button>
             )}
             {messages.length === 0 && (
-              <p className="py-16 text-center text-sm text-white/45">No messages yet. Say hello to everyone going.</p>
+              <p className="py-16 text-center text-sm text-white/60">No messages yet. Say hello to everyone going.</p>
             )}
             {messages.map((m) => (
               <div key={m.id} className={`flex ${m.mine ? 'justify-end' : 'justify-start'}`}>
                 <div className={`max-w-[80%] rounded-2xl px-4 py-2.5 ${m.mine ? 'bg-gold-400 text-ink-950' : 'border border-white/10 bg-white/[0.05] text-white'}`}>
                   {!m.mine && <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-gold-200">{m.senderName ?? 'Guest'}</p>}
                   <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{m.body}</p>
-                  <p className={`mt-1 text-[10px] ${m.mine ? 'text-ink-950/60' : 'text-white/35'}`}>
+                  <p className={`mt-1 text-[10px] ${m.mine ? 'text-ink-950/60' : 'text-white/60'}`}>
                     {new Date(m.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                   </p>
                 </div>

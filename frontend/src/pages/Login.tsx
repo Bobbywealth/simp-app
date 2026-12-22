@@ -143,7 +143,7 @@ export default function Login() {
               error={errors.password?.message}
             />
             {error && (
-              <p className="text-xs text-red-400" role="alert">
+              <p className="text-xs text-red-700" role="alert">
                 {error}
               </p>
             )}
@@ -163,7 +163,7 @@ export default function Login() {
             <div className="mt-6">
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-white/10" />
-                <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">
+                <span className="text-[10px] uppercase tracking-[0.18em] text-white/60">
                   or
                 </span>
                 <div className="h-px flex-1 bg-white/10" />
@@ -190,7 +190,7 @@ export default function Login() {
         </div>
         {import.meta.env.DEV && (
           <div className="mb-5 rounded-2xl border border-dashed border-white/15 bg-black/45 p-4">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/45">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60">
               Test login
             </p>
             <p className="mt-2 text-xs text-white/60">

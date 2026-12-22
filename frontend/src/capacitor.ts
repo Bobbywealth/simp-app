@@ -23,8 +23,8 @@ export async function initNative(): Promise<void> {
 
   try {
     const { StatusBar, Style } = await import('@capacitor/status-bar');
-    await StatusBar.setStyle({ style: Style.Dark });
-    await StatusBar.setBackgroundColor({ color: '#050505' });
+    await StatusBar.setStyle({ style: Style.Light });
+    await StatusBar.setBackgroundColor({ color: '#f6f7f9' });
   } catch {
     // Optional native chrome must never block app launch.
   }
@@ -39,7 +39,7 @@ export async function initNative(): Promise<void> {
   try {
     const { Keyboard, KeyboardResize, KeyboardStyle } = await import('@capacitor/keyboard');
     await Keyboard.setResizeMode({ mode: KeyboardResize.Body });
-    await Keyboard.setStyle({ style: KeyboardStyle.Dark });
+    await Keyboard.setStyle({ style: KeyboardStyle.Light });
   } catch {
     // Keyboard customization is best effort.
   }

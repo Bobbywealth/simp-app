@@ -29,7 +29,7 @@ export function PasswordStrengthMeter({ password }: PasswordStrengthMeterProps) 
             <span
               key={i}
               className={`text-[9px] uppercase tracking-wide ${
-                r.test(password) ? 'text-emerald-300' : 'text-white/30'
+                r.test(password) ? 'text-emerald-700' : 'text-white/60'
               }`}
             >
               {r.label}
@@ -37,7 +37,7 @@ export function PasswordStrengthMeter({ password }: PasswordStrengthMeterProps) 
           ))}
         </div>
         <span className={`text-[9px] font-semibold uppercase tracking-wider ${
-          score <= 1 ? 'text-red-300' : score <= 2 ? 'text-amber-300' : score === 3 ? 'text-gold-300' : 'text-emerald-300'
+          score <= 1 ? 'text-red-700' : score <= 2 ? 'text-amber-800' : score === 3 ? 'text-gold-300' : 'text-emerald-700'
         }`}>
           {label}
         </span>

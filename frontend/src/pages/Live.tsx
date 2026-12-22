@@ -158,7 +158,7 @@ export default function Live() {
                 <span className="h-3 w-3 animate-pulse rounded-full bg-red-500" />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-red-300">
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-red-700">
                   You&apos;re live
                 </p>
                 <p className="mt-1 truncate text-sm text-white/80">{myLiveStream.title}</p>
@@ -173,7 +173,7 @@ export default function Live() {
               </button>
               <button
                 onClick={handleEndMyStream}
-                className="w-full rounded-full border border-white/20 bg-transparent py-3 text-xs font-semibold uppercase tracking-[0.2em] text-white/70 transition hover:border-red-400/40 hover:text-red-300"
+                className="w-full rounded-full border border-white/20 bg-transparent py-3 text-xs font-semibold uppercase tracking-[0.2em] text-white/70 transition hover:border-red-400/40 hover:text-red-700"
               >
                 End stream
               </button>
@@ -213,7 +213,7 @@ export default function Live() {
             <p className="font-semibold uppercase tracking-[0.16em] text-gold-200">
               Streaming is being upgraded
             </p>
-            <p className="mt-1 text-white/55">
+            <p className="mt-1 text-white/60">
               The new LiveKit-backed streaming service is being configured. Until the
               env vars land on Render, starting a new stream and joining one will fail
               with “Live streaming is being upgraded.” Existing streams aren’t affected.
@@ -227,7 +227,7 @@ export default function Live() {
               <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-gold-300">Coming up</p>
               <p className="mt-1 font-serif text-sm text-white/80">Tonight&apos;s room is waiting for its first story.</p>
             </div>
-            <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">Recent soon</span>
+            <span className="text-[10px] uppercase tracking-[0.18em] text-white/60">Recent soon</span>
           </div>
         )}
 
@@ -236,7 +236,7 @@ export default function Live() {
             Live now
           </p>
           {streams.length > 0 && (
-            <p className="text-[10px] text-white/40">
+            <p className="text-[10px] text-white/60">
               Auto-refreshes every 15s
             </p>
           )}
@@ -246,7 +246,7 @@ export default function Live() {
 
         {error && !loading && (
           <div className="mt-4 rounded-xl border border-red-400/30 bg-red-500/10 p-4">
-            <p className="text-sm text-red-300">{error}</p>
+            <p className="text-sm text-red-700">{error}</p>
             <button
               onClick={() => loadStreams()}
               className="mt-2 text-xs text-white/60 hover:text-white"
@@ -287,7 +287,7 @@ export default function Live() {
                       : 'border-white/10 hover:border-gold-400/30'
                   } bg-ink-900/60`}
                 >
-                  <div className="relative aspect-[3/4] overflow-hidden">
+                  <div className="simp-dark relative aspect-[3/4] overflow-hidden">
                     {s.broadcaster?.photoUrl ? (
                       <img
                         src={s.broadcaster.photoUrl}
@@ -295,7 +295,7 @@ export default function Live() {
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-ink-800 text-white/40">
+                      <div className="flex h-full w-full items-center justify-center bg-ink-800 text-white/60">
                         ?
                       </div>
                     )}
@@ -324,7 +324,7 @@ export default function Live() {
                       <p className="line-clamp-2 text-sm font-semibold text-white">{s.title}</p>
                       <p className="mt-0.5 flex items-center gap-2 text-xs text-white/70">
                         <span>{s.broadcaster?.displayName ?? 'Unknown'}</span>
-                        {s.broadcaster?.isVerified && <span className="text-blue-400">✓</span>}
+                        {s.broadcaster?.isVerified && <span className="text-blue-700">✓</span>}
                       </p>
                     </div>
                     <button
@@ -335,7 +335,7 @@ export default function Live() {
                           void reportStream(s.id, reason);
                         }
                       }}
-                      className="absolute bottom-3 right-3 rounded-full bg-black/40 p-1.5 text-white/40 hover:text-red-400 transition"
+                      className="absolute bottom-3 right-3 rounded-full bg-black/40 p-1.5 text-white/60 hover:text-red-700 transition"
                       title="Report stream"
                     >
                       <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -442,7 +442,7 @@ function GoLiveModal({
 
         {/* Category Selection */}
         <div className="mt-4">
-          <p className="mb-2 text-[10px] uppercase tracking-wider text-white/50">Stream vibe</p>
+          <p className="mb-2 text-[10px] uppercase tracking-wider text-white/60">Stream vibe</p>
           <div className="flex flex-wrap gap-2">
             {STREAM_CATEGORIES.map((cat) => (
               <button
@@ -471,17 +471,17 @@ function GoLiveModal({
           className="input-luxe mt-4 w-full rounded-xl border border-white/10 bg-ink-900 px-3 py-3 text-base text-white placeholder:text-white/40"
         />
 
-        <div className="mt-3 flex items-center gap-2 text-xs text-white/50">
+        <div className="mt-3 flex items-center gap-2 text-xs text-white/60">
           <span>🎙</span>
           <span>Camera + mic will be requested</span>
         </div>
 
         {error && (
           <div className="mt-3 rounded-lg border border-red-400/30 bg-red-500/10 p-3">
-            <p className="text-xs font-semibold text-red-300">
+            <p className="text-xs font-semibold text-red-700">
               Couldn&apos;t start your stream
             </p>
-            <p className="mt-1 text-[11px] text-red-200/80" role="alert">
+            <p className="mt-1 text-[11px] text-red-700" role="alert">
               {error}
             </p>
           </div>
@@ -507,7 +507,7 @@ function GoLiveModal({
               )}
               <button
                 onClick={onClose}
-                className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/40 hover:text-white/60"
+                className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/60 hover:text-white/60"
               >
                 Cancel
               </button>
@@ -523,7 +523,7 @@ function GoLiveModal({
               </button>
               <button
                 onClick={onClose}
-                className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/40 hover:text-white/60"
+                className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/60 hover:text-white/60"
               >
                 Cancel
               </button>

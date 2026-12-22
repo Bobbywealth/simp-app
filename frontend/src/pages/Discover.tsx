@@ -71,7 +71,7 @@ export default function Discover() {
       <div className="relative z-10 mx-auto max-w-xl px-5 pt-safe pt-8">
         <p className="text-[10px] font-semibold uppercase tracking-[0.3em] text-gold-300">Discover</p>
         <h1 className="display-heading mt-2 text-3xl font-light">What do you feel like doing?</h1>
-        <p className="mt-1 text-sm text-white/55">Pick a plan. Ask to join. Meet the people behind it.</p>
+        <p className="mt-1 text-sm text-white/60">Pick a plan. Ask to join. Meet the people behind it.</p>
 
         <form
           onSubmit={(e) => {
@@ -101,7 +101,7 @@ export default function Discover() {
               className={`min-h-10 shrink-0 rounded-full border px-4 py-2 text-sm transition ${
                 category === opt.value
                   ? 'border-gold-400 bg-gold-400/15 text-gold-100'
-                  : 'border-white/10 text-white/55 hover:border-white/20'
+                  : 'border-white/10 text-white/60 hover:border-white/20'
               }`}
             >
               {opt.label}
@@ -185,7 +185,7 @@ function DiscoverCard({ experience, index, onOpen }: { experience: Experience; i
       <button
         onClick={onOpen}
         aria-label={`${experience.title}, ${EXPERIENCE_CATEGORY_LABELS[experience.category]} in ${experience.city}. Hosted by ${hostName}`}
-        className="group relative block aspect-[4/5] w-full md:aspect-[16/10] overflow-hidden rounded-3xl border border-white/10 text-left shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)] transition hover:border-gold-400/40"
+        className="simp-dark group relative block aspect-[4/5] w-full md:aspect-[16/10] overflow-hidden rounded-3xl border border-white/10 text-left shadow-[0_24px_60px_-28px_rgba(15,23,42,0.35)] transition hover:border-gold-400/40"
       >
         <ExperienceCover
           imageUrl={experience.imageUrl}

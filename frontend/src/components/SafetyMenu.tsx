@@ -119,7 +119,7 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
               </svg>
             </div>
             <div>
-              <p className="font-semibold text-red-300">Share Location Now</p>
+              <p className="font-semibold text-red-700">Share Location Now</p>
               <p className="text-sm text-white/60">Send your location to trusted contacts</p>
             </div>
           </button>
@@ -138,14 +138,14 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
               <p className="font-semibold text-white">Trusted Contacts</p>
               <p className="text-sm text-white/60">Manage who sees your location</p>
             </div>
-            <svg viewBox="0 0 24 24" className={`h-5 w-5 text-white/40 transition ${showContacts ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2">
+            <svg viewBox="0 0 24 24" className={`h-5 w-5 text-white/60 transition ${showContacts ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
             </svg>
           </button>
 
           {showContacts && (
             <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-              <p className="mb-3 text-xs text-white/50">Select contacts to share with:</p>
+              <p className="mb-3 text-xs text-white/60">Select contacts to share with:</p>
               {MOCK_CONTACTS.map((contact) => (
                 <label key={contact.id} className="flex items-center gap-3 py-2">
                   <input
@@ -156,7 +156,7 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
                   />
                   <div>
                     <p className="text-sm text-white">{contact.name}</p>
-                    <p className="text-xs text-white/40">{contact.phone}</p>
+                    <p className="text-xs text-white/60">{contact.phone}</p>
                   </div>
                 </label>
               ))}
@@ -173,16 +173,16 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
 
           {/* Emergency Numbers */}
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-white/50">Emergency Numbers</p>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-white/60">Emergency Numbers</p>
             <div className="space-y-2">
               {EMERGENCY_NUMBERS.map((num) => (
                 <button
                   key={num.number}
                   onClick={() => callEmergency(num.number)}
-                  className="flex w-full items-center justify-between py-2 text-left transition hover:text-red-300"
+                  className="flex w-full items-center justify-between py-2 text-left transition hover:text-red-700"
                 >
                   <span className="text-sm text-white/80">{num.name}</span>
-                  <span className="text-sm font-medium text-red-400">{num.number}</span>
+                  <span className="text-sm font-medium text-red-700">{num.number}</span>
                 </button>
               ))}
             </div>
@@ -202,7 +202,7 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
               <p className="font-semibold text-white">Safety Tips</p>
               <p className="text-sm text-white/60">Guidelines for safe dating</p>
             </div>
-            <svg viewBox="0 0 24 24" className={`h-5 w-5 text-white/40 transition-transform ${showTips ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" strokeWidth="2">
+            <svg viewBox="0 0 24 24" className={`h-5 w-5 text-white/60 transition-transform ${showTips ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
             </svg>
           </button>
@@ -223,19 +223,19 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
         {/* Location error */}
         {locationError && (
           <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4">
-            <p className="text-sm text-red-300">{locationError}</p>
+            <p className="text-sm text-red-700">{locationError}</p>
           </div>
         )}
 
         {/* Location Shared Confirmation */}
         {showShareConfirm && locationShared && (
           <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-            <p className="font-semibold text-emerald-300">Location shared successfully!</p>
+            <p className="font-semibold text-emerald-700">Location shared successfully!</p>
             <p className="mt-1 text-sm text-white/70">Your trusted contacts have been notified.</p>
           </div>
         )}
 
-        <p className="mt-6 text-center text-xs text-white/40">
+        <p className="mt-6 text-center text-xs text-white/60">
           Your safety is paramount. All features are confidential.
         </p>
       </motion.div>

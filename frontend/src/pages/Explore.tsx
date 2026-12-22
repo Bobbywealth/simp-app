@@ -90,7 +90,7 @@ export default function Explore() {
             className={`min-h-10 rounded-full border px-4 py-2 text-sm capitalize transition ${
               selectedInterest === null
                 ? 'border-gold-400 bg-gold-400/15 text-gold-100'
-                : 'border-white/10 text-white/55 hover:border-white/20'
+                : 'border-white/10 text-white/60 hover:border-white/20'
             }`}
           >
             All
@@ -102,7 +102,7 @@ export default function Explore() {
               className={`min-h-10 rounded-full border px-4 py-2 text-sm capitalize transition ${
                 selectedInterest === interest.slug
                   ? 'border-gold-400 bg-gold-400/15 text-gold-100'
-                  : 'border-white/10 text-white/55 hover:border-white/20'
+                  : 'border-white/10 text-white/60 hover:border-white/20'
               }`}
             >
               {INTEREST_DISPLAY[interest.slug] ?? interest.slug}
@@ -139,7 +139,7 @@ export default function Explore() {
 
         {profiles.length > 0 && (
           <>
-            <p className="mb-4 text-xs text-white/50">
+            <p className="mb-4 text-xs text-white/60">
               {profiles.length} {profiles.length === 1 ? 'person' : 'people'} found
             </p>
             <div className="grid grid-cols-2 gap-3">
@@ -151,7 +151,7 @@ export default function Explore() {
                   onClick={() => navigate(`/profile/${profile.userId}`)}
                   className="relative w-full overflow-hidden rounded-2xl border border-white/10 bg-ink-900/60 text-left"
                 >
-                  <div className="aspect-[3/4] overflow-hidden">
+                  <div className="simp-dark aspect-[3/4] overflow-hidden">
                     {profile.photos[0] ? (
                       <img
                         src={profile.photos[0].thumbnailUrl ?? profile.photos[0].url}
@@ -159,7 +159,7 @@ export default function Explore() {
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-ink-800 text-white/40">
+                      <div className="flex h-full w-full items-center justify-center bg-ink-800 text-white/60">
                         ?
                       </div>
                     )}

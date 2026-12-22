@@ -167,7 +167,7 @@ export default function Signup() {
             {watchedPassword && <PasswordStrengthMeter password={watchedPassword} />}
 
             {error && (
-              <p className="text-xs text-red-400" role="alert">
+              <p className="text-xs text-red-700" role="alert">
                 {error}
               </p>
             )}
@@ -176,7 +176,7 @@ export default function Signup() {
               Create my account
             </Button>
 
-            <p className="text-center text-[11px] text-white/50">
+            <p className="text-center text-[11px] text-white/60">
               By continuing, you agree to our{' '}
               <a href="/terms" target="_blank" rel="noopener noreferrer" className="text-gold-300 hover:text-gold-200 underline">
                 Terms of Service
@@ -193,7 +193,7 @@ export default function Signup() {
             <div className="mt-6">
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-white/10" />
-                <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">or</span>
+                <span className="text-[10px] uppercase tracking-[0.18em] text-white/60">or</span>
                 <div className="h-px flex-1 bg-white/10" />
               </div>
               <div className="mt-4">

@@ -189,7 +189,7 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
                   <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-300">
                     Step {needsAge ? 2 : 1} — Terms of Service
                   </p>
-                  <span className="text-[10px] text-white/40">v{tos.version}</span>
+                  <span className="text-[10px] text-white/60">v{tos.version}</span>
                 </div>
                 <p className="mt-2 text-sm text-white/70">{tos.summary}</p>
                 <div
@@ -199,7 +199,7 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
                 >
                   <pre className="whitespace-pre-wrap font-sans">{tos.content}</pre>
                   {!tosScrolled && (
-                    <p className="mt-3 text-center text-[10px] uppercase tracking-[0.2em] text-gold-300/70">
+                    <p className="mt-3 text-center text-[10px] uppercase tracking-[0.2em] text-gold-300">
                       ↓ Scroll to read all ↓
                     </p>
                   )}
@@ -214,13 +214,13 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
                   />
                   <span
                     className={`text-sm ${
-                      tosScrolled ? 'text-white' : 'text-white/40'
+                      tosScrolled ? 'text-white' : 'text-white/60'
                     }`}
                   >
                     I have read and agree to the{' '}
                     <strong className="text-gold-300">Terms of Service</strong>.
                     {!tosScrolled && (
-                      <span className="ml-1 text-[10px] uppercase tracking-[0.18em] text-white/30">
+                      <span className="ml-1 text-[10px] uppercase tracking-[0.18em] text-white/60">
                         (scroll first)
                       </span>
                     )}
@@ -235,7 +235,7 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
                   <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-300">
                     Step {needsAge && needsTos ? 3 : needsAge || needsTos ? 2 : 1} — Privacy Policy
                   </p>
-                  <span className="text-[10px] text-white/40">v{privacy.version}</span>
+                  <span className="text-[10px] text-white/60">v{privacy.version}</span>
                 </div>
                 <p className="mt-2 text-sm text-white/70">{privacy.summary}</p>
                 <div
@@ -245,7 +245,7 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
                 >
                   <pre className="whitespace-pre-wrap font-sans">{privacy.content}</pre>
                   {!privacyScrolled && (
-                    <p className="mt-3 text-center text-[10px] uppercase tracking-[0.2em] text-gold-300/70">
+                    <p className="mt-3 text-center text-[10px] uppercase tracking-[0.2em] text-gold-300">
                       ↓ Scroll to read all ↓
                     </p>
                   )}
@@ -260,13 +260,13 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
                   />
                   <span
                     className={`text-sm ${
-                      privacyScrolled ? 'text-white' : 'text-white/40'
+                      privacyScrolled ? 'text-white' : 'text-white/60'
                     }`}
                   >
                     I have read and agree to the{' '}
                     <strong className="text-gold-300">Privacy Policy</strong>.
                     {!privacyScrolled && (
-                      <span className="ml-1 text-[10px] uppercase tracking-[0.18em] text-white/30">
+                      <span className="ml-1 text-[10px] uppercase tracking-[0.18em] text-white/60">
                         (scroll first)
                       </span>
                     )}
@@ -276,7 +276,7 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
             )}
 
             {error && (
-              <p className="rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-300" role="alert">
+              <p className="rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-700" role="alert">
                 {error}
               </p>
             )}
@@ -293,7 +293,7 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
           </button>
           <button
             onClick={onClose}
-            className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/40 hover:text-white/60"
+            className="w-full py-2 text-xs uppercase tracking-[0.2em] text-white/60 hover:text-white/60"
           >
             Cancel
           </button>

@@ -566,7 +566,7 @@ export default function ProfileEdit() {
 
   if (!profile || !draft) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-ink-950 text-white/50">
+      <div className="flex min-h-screen items-center justify-center bg-ink-950 text-white/60">
         Loading…
       </div>
     );
@@ -591,7 +591,7 @@ export default function ProfileEdit() {
           <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-gold-300/85">
             Edit profile
           </p>
-          <p className="mt-0.5 text-[10px] uppercase tracking-[0.18em] text-white/45">
+          <p className="mt-0.5 text-[10px] uppercase tracking-[0.18em] text-white/60">
             {previewMode ? 'Preview' : 'Draft saved'}
           </p>
         </div>
@@ -617,7 +617,7 @@ export default function ProfileEdit() {
       </header>
 
       {error && (
-        <p className="mx-auto mt-4 max-w-md rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-xs text-red-200" role="alert">
+        <p className="mx-auto mt-4 max-w-md rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-xs text-red-700" role="alert">
           {error}
         </p>
       )}
@@ -648,7 +648,7 @@ export default function ProfileEdit() {
                 >
                   <span
                     className={`flex h-4 w-4 items-center justify-center rounded-full ${
-                      active ? 'bg-ink-950 text-gold-400' : status === 'complete' ? 'bg-gold-400 text-ink-950' : 'bg-white/15 text-white/55'
+                      active ? 'bg-ink-950 text-gold-400' : status === 'complete' ? 'bg-gold-400 text-ink-950' : 'bg-white/15 text-white/60'
                     }`}
                   >
                     {status === 'complete' ? (
@@ -760,11 +760,11 @@ function SectionHeader({
     <div className="mb-4 flex items-start justify-between gap-3">
       <div>
         <h2 className="text-base font-semibold text-white">{title}</h2>
-        <p className="mt-1 text-xs text-white/55">{description}</p>
+        <p className="mt-1 text-xs text-white/60">{description}</p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {saved && (
-          <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-300">
+          <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-700">
             <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="3">
               <path d="m5 12 5 5L20 7" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
@@ -869,7 +869,7 @@ function PhotosSection({
                     )}
                   </p>
                 </div>
-                <p className="mt-0.5 text-[10px] uppercase tracking-[0.18em] text-white/35">
+                <p className="mt-0.5 text-[10px] uppercase tracking-[0.18em] text-white/60">
                   {photo.uploading ? (
                     'Uploading…'
                   ) : (
@@ -905,7 +905,7 @@ function PhotosSection({
                 type="button"
                 onClick={() => onDelete(photo.id)}
                 aria-label="Delete photo"
-                className="rounded-full border border-red-400/30 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-red-300 hover:bg-red-500/10"
+                className="rounded-full border border-red-400/30 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-red-700 hover:bg-red-500/10"
               >
                 Remove
               </button>
@@ -926,7 +926,7 @@ function PhotosSection({
           + {draft.photos.length === 0 ? 'Add your first photo' : 'Add another photo'}
         </button>
       )}
-      <p className="mt-3 text-[11px] leading-relaxed text-white/45">
+      <p className="mt-3 text-[11px] leading-relaxed text-white/60">
         Portrait orientation reads best on mobile. We resize anything over 1600×2000 so it loads fast.
       </p>
     </div>
@@ -1080,8 +1080,8 @@ function AboutSection({
         className="input-luxe w-full resize-none rounded-2xl border border-white/10 bg-ink-900/55 px-4 py-3 text-sm leading-relaxed"
       />
       <div className="mt-2 flex items-center justify-between text-[11px]">
-        <span className="text-white/45">Saved automatically when you leave the field.</span>
-        <span className={remaining < 50 ? 'text-amber-300' : 'text-white/40'}>{remaining} left</span>
+        <span className="text-white/60">Saved automatically when you leave the field.</span>
+        <span className={remaining < 50 ? 'text-amber-800' : 'text-white/60'}>{remaining} left</span>
       </div>
     </div>
   );
@@ -1156,7 +1156,7 @@ function PromptsSection({
                 <button
                   type="button"
                   onClick={() => startEdit(p)}
-                  className="text-[10px] uppercase tracking-[0.18em] text-white/55 hover:text-white"
+                  className="text-[10px] uppercase tracking-[0.18em] text-white/60 hover:text-white"
                 >
                   Edit
                 </button>
@@ -1165,7 +1165,7 @@ function PromptsSection({
                   onClick={() => {
                     if (window.confirm('Delete this prompt?')) void onDelete(p.id);
                   }}
-                  className="text-[10px] uppercase tracking-[0.18em] text-red-300 hover:text-red-200"
+                  className="text-[10px] uppercase tracking-[0.18em] text-red-700 hover:text-red-700"
                 >
                   Remove
                 </button>
@@ -1181,7 +1181,7 @@ function PromptsSection({
                   className="input-luxe w-full resize-none rounded-xl border border-white/10 bg-ink-900 px-3 py-2 text-sm"
                 />
                 <div className="mt-2 flex justify-end gap-2">
-                  <button type="button" onClick={cancelEdit} className="text-[10px] uppercase tracking-[0.18em] text-white/55">
+                  <button type="button" onClick={cancelEdit} className="text-[10px] uppercase tracking-[0.18em] text-white/60">
                     Cancel
                   </button>
                   <button
@@ -1236,7 +1236,7 @@ function PromptsSection({
                 setNewAnswer('');
                 setShowForm(false);
               }}
-              className="text-[10px] uppercase tracking-[0.18em] text-white/55"
+              className="text-[10px] uppercase tracking-[0.18em] text-white/60"
             >
               Cancel
             </button>
@@ -1323,7 +1323,7 @@ function InterestsSection({
           <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-gold-300">
             Your own
           </p>
-          <p className="text-[10px] uppercase tracking-[0.18em] text-white/40">
+          <p className="text-[10px] uppercase tracking-[0.18em] text-white/60">
             {draft.customInterests.length}/{MAX_CUSTOM_INTERESTS}
           </p>
         </div>
@@ -1384,7 +1384,7 @@ function Field({
     <label className="block">
       <span className="label-luxe mb-1 block">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-[10px] text-white/40">{hint}</span>}
+      {hint && <span className="mt-1 block text-[10px] text-white/60">{hint}</span>}
     </label>
   );
 }
@@ -1421,7 +1421,7 @@ function PreviewFrame({ draft, onExit }: { draft: Draft; onExit: () => void }) {
         {draft.photos[0] ? (
           <img src={draft.photos[0].url} alt="" className="absolute inset-0 h-full w-full object-cover" />
         ) : (
-          <div className="flex h-full items-center justify-center px-6 text-center text-sm text-white/55">
+          <div className="flex h-full items-center justify-center px-6 text-center text-sm text-white/60">
             Add a photo to preview your hero.
           </div>
         )}

@@ -6,9 +6,69 @@
 
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
     --sat: env(safe-area-inset-top);
     --sab: env(safe-area-inset-bottom);
+
+    /* Light theme tokens: foreground / panel / surface ramp */
+    --simp-white: 15 23 42;
+    --simp-black: 255 255 255;
+    --simp-ink-950: 246 247 249;
+    --simp-ink-900: 255 255 255;
+    --simp-ink-800: 241 245 249;
+    --simp-ink-700: 226 232 240;
+    --simp-ink-600: 203 213 225;
+    --simp-ink-500: 148 163 184;
+
+    /* Bronze ramp: AA-readable as text on light surfaces and with near-white text on solid fills */
+    --simp-gold-50: 122 86 39;
+    --simp-gold-100: 122 86 39;
+    --simp-gold-200: 128 90 42;
+    --simp-gold-300: 133 96 45;
+    --simp-gold-400: 133 96 45;
+    --simp-gold-500: 122 86 39;
+    --simp-gold-600: 107 75 34;
+    --simp-gold-700: 90 63 29;
+    --simp-gold-800: 74 52 24;
+    --simp-gold-900: 58 41 19;
+
+    --simp-gold-gradient: linear-gradient(115deg, #8f6831 0%, #85602d 48%, #6f4e22 100%);
+    --simp-ink-radial: radial-gradient(ellipse at top, rgba(221,197,142,0.18) 0%, rgba(246,247,249,1) 72%);
+    --simp-shadow-soft: 0 18px 50px -28px rgba(15,23,42,0.28);
+    --simp-shadow-overlay: 0 20px 70px -36px rgba(15,23,42,0.35);
+  }
+
+  /* Dark scope: photo/video overlays and the admin console restore the original palette. */
+  .simp-dark,
+  .simp-admin-console {
+    color-scheme: dark;
+    --simp-white: 255 255 255;
+    --simp-black: 0 0 0;
+    --simp-ink-950: 10 10 9;
+    --simp-ink-900: 17 17 15;
+    --simp-ink-800: 25 24 21;
+    --simp-ink-700: 36 34 30;
+    --simp-ink-600: 48 45 39;
+    --simp-ink-500: 61 57 49;
+    --simp-gold-50: 252 248 238;
+    --simp-gold-100: 245 234 210;
+    --simp-gold-200: 234 216 174;
+    --simp-gold-300: 221 197 142;
+    --simp-gold-400: 205 170 107;
+    --simp-gold-500: 184 141 79;
+    --simp-gold-600: 150 112 60;
+    --simp-gold-700: 115 85 47;
+    --simp-gold-800: 79 58 34;
+    --simp-gold-900: 50 37 23;
+    --simp-gold-gradient: linear-gradient(115deg, #f5ead2 0%, #ddc58e 48%, #b88d4f 100%);
+    --simp-ink-radial: radial-gradient(ellipse at top, rgba(42, 39, 31, 0.72) 0%, rgba(10, 10, 9, 1) 72%);
+    --simp-shadow-soft: 0 18px 50px -28px rgba(0, 0, 0, 0.9);
+    --simp-shadow-overlay: 0 20px 70px -36px rgba(0, 0, 0, 0.95);
+  }
+
+  /* Text inside a photo/video overlay inherits white, like the original theme. */
+  .simp-dark {
+    color: rgb(255 255 255);
   }
 
   html,
@@ -20,9 +80,8 @@
   body {
     @apply bg-ink-950 font-sans text-white antialiased;
     background:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 22rem),
-      radial-gradient(ellipse 88% 42% at 50% -10%, rgba(211, 184, 128, 0.09), transparent 62%),
-      #0a0a09;
+      radial-gradient(ellipse 88% 42% at 50% -10%, rgba(221, 197, 142, 0.14), transparent 62%),
+      #f6f7f9;
     background-attachment: fixed;
     overflow-x: hidden;
   }
@@ -60,8 +119,9 @@
 
 @layer components {
   .btn-gold {
-    @apply inline-flex items-center justify-center gap-2 rounded-full bg-gold-gradient px-6 py-3.5 text-sm font-semibold uppercase tracking-[0.18em] text-ink-950 transition duration-300 active:scale-[0.98] hover:brightness-105;
-    box-shadow: 0 10px 28px -16px rgba(213, 185, 126, 0.72);
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-gold-gradient px-6 py-3.5 text-sm font-semibold uppercase tracking-[0.18em] transition duration-300 active:scale-[0.98] hover:brightness-105;
+    color: #ffffff;
+    box-shadow: 0 10px 28px -16px rgba(133, 96, 45, 0.45);
   }
 
   .btn-gold-outline {
@@ -84,24 +144,24 @@
   }
 
   .input-luxe {
-    @apply w-full rounded-2xl border border-white/[0.09] bg-white/[0.055] px-4 py-3.5 text-white placeholder:text-white/35 outline-none transition duration-300;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+    @apply w-full rounded-2xl border border-white/[0.14] bg-black/90 px-4 py-3.5 text-white placeholder:text-white/45 outline-none transition duration-300;
+    box-shadow: inset 0 1px 0 rgba(15, 23, 42, 0.03);
   }
 
   /* Native dropdown lists render on an opaque popup; the translucent field
      background made white option text invisible until hovered. */
   select.input-luxe option,
   select.input-luxe optgroup {
-    background-color: #14110c;
-    color: #f5efe2;
+    background-color: #ffffff;
+    color: #0f172a;
   }
 
   .input-luxe:hover {
-    @apply border-white/[0.15] bg-white/[0.07];
+    @apply border-white/[0.22] bg-black;
   }
 
   .input-luxe:focus {
-    @apply border-gold-300/65 bg-white/[0.08] ring-2 ring-gold-300/15;
+    @apply border-gold-300/65 bg-black ring-2 ring-gold-300/15;
   }
 
   .label-luxe {
@@ -125,7 +185,7 @@
 
 @layer utilities {
   .text-gold-gradient {
-    background-image: linear-gradient(115deg, #f6edd8 0%, #ddc58e 45%, #b28b4e 100%);
+    background-image: linear-gradient(115deg, #8f6831 0%, #85602d 45%, #6a4a20 100%);
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
@@ -163,7 +223,7 @@
 
 /* Desktop gets a real workspace. Below 1024px the native mobile shell is unchanged. */
 .simp-desktop-sidebar, .simp-desktop-topbar { display: none; }
-.simp-skip-link { position: fixed; left: 20px; top: -100px; z-index: 100; padding: 12px 20px; background: #ddc58e; color: #111; border-radius: 8px; }
+.simp-skip-link { position: fixed; left: 20px; top: -100px; z-index: 100; padding: 12px 20px; background: #85602d; color: #fff; border-radius: 8px; }
 .simp-skip-link:focus { top: 12px; }
 .simp-app-content { min-width: 0; outline: none; }
 .simp-host-fab { bottom: calc(82px + env(safe-area-inset-bottom, 0px)); }
@@ -171,27 +231,27 @@
 @media (min-width: 1024px) {
   html { scrollbar-gutter: stable; }
   ::-webkit-scrollbar { width: 7px; height: 7px; }
-  ::-webkit-scrollbar-thumb { background: #ffffff25; border-radius: 10px; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
   .simp-workspace { --simp-sidebar: 248px; }
-  .simp-desktop-sidebar { position: fixed; display: flex; flex-direction: column; inset: 0 auto 0 0; width: var(--simp-sidebar); z-index: 45; border-right: 1px solid #ffffff0f; background: #10110f; padding: 32px 20px 20px; }
-  .simp-sidebar-brand { display: flex; gap: 12px; align-items: center; padding: 0 12px 36px; font-family: 'Cormorant Garamond', Georgia, serif; font-size: 30px; font-weight: 700; letter-spacing: .2em; color: #e4cfa3; }
-  .simp-sidebar-brand small, .simp-sidebar-account small { display: block; font-size: 11px; font-weight: 400; letter-spacing: 0; color: #a09f94; margin-top: 4px; }
-  .simp-nav-caption { color: #929487; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; padding: 0 16px 12px; }
+  .simp-desktop-sidebar { position: fixed; display: flex; flex-direction: column; inset: 0 auto 0 0; width: var(--simp-sidebar); z-index: 45; border-right: 1px solid #e5e7eb; background: #ffffff; padding: 32px 20px 20px; }
+  .simp-sidebar-brand { display: flex; gap: 12px; align-items: center; padding: 0 12px 36px; font-family: 'Cormorant Garamond', Georgia, serif; font-size: 30px; font-weight: 700; letter-spacing: .2em; color: #85602d; }
+  .simp-sidebar-brand small, .simp-sidebar-account small { display: block; font-size: 11px; font-weight: 400; letter-spacing: 0; color: #64748b; margin-top: 4px; }
+  .simp-nav-caption { color: #64748b; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; padding: 0 16px 12px; }
   .simp-sidebar-links { display: grid; gap: 6px; }
-  .simp-sidebar-link { min-height: 48px; border-radius: 12px; padding: 12px 16px; display: flex; align-items: center; gap: 13px; font-size: 13px; color: #abaea1; transition: background .2s, color .2s; }
-  .simp-sidebar-link:hover { background: #ffffff06; color: #f5eedc; }
-  .simp-sidebar-link.is-active { background: #ddc58e12; color: #ead4a8; box-shadow: inset 2px 0 #ddc58e; }
+  .simp-sidebar-link { min-height: 48px; border-radius: 12px; padding: 12px 16px; display: flex; align-items: center; gap: 13px; font-size: 13px; color: #475569; transition: background .2s, color .2s; }
+  .simp-sidebar-link:hover { background: #f1f5f9; color: #0f172a; }
+  .simp-sidebar-link.is-active { background: #f3eadb; color: #6f4e22; box-shadow: inset 2px 0 #85602d; }
   .simp-sidebar-link svg { height: 20px; width: 20px; flex-shrink: 0; }
-  .simp-nav-badge { margin-left: auto; background: #ddc58e; color: #151710; padding: 2px 7px; border-radius: 99px; font-size: 10px; font-weight: 700; }
+  .simp-nav-badge { margin-left: auto; background: #85602d; color: #fff; padding: 2px 7px; border-radius: 99px; font-size: 10px; font-weight: 700; }
   .simp-sidebar-bottom { margin-top: auto; padding-top: 24px; }
-  .simp-sidebar-account { display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 20px 8px 0; margin-top: 16px; border-top: 1px solid #ffffff12; }
-  .simp-sidebar-account > span:last-child { margin-left: auto; color: #ddc58e; }
-  .simp-account-initial { width: 38px; height: 38px; border: 1px solid #ddc58e50; background: #ddc58e10; border-radius: 50%; display: grid; place-items: center; color: #e4cfa3; font-family: Georgia, serif; font-size: 20px; }
+  .simp-sidebar-account { display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 20px 8px 0; margin-top: 16px; border-top: 1px solid #e5e7eb; }
+  .simp-sidebar-account > span:last-child { margin-left: auto; color: #85602d; }
+  .simp-account-initial { width: 38px; height: 38px; border: 1px solid #85602d55; background: #f3eadb; border-radius: 50%; display: grid; place-items: center; color: #6f4e22; font-family: Georgia, serif; font-size: 20px; }
   .simp-app-content { margin-left: var(--simp-sidebar); }
   .simp-mobile-tabbar { display: none; }
-  .simp-desktop-topbar { display: flex; height: 76px; padding: 0 40px; align-items: center; justify-content: space-between; border-bottom: 1px solid #ffffff10; color: #e3d6ba; font-size: 13px; }
-  .simp-desktop-topbar > div { display: flex; gap: 25px; color: #a8ad9c; font-size: 12px; }
-  .simp-desktop-topbar a:hover { color: #ead5a8; }
+  .simp-desktop-topbar { display: flex; height: 76px; padding: 0 40px; align-items: center; justify-content: space-between; border-bottom: 1px solid #e5e7eb; color: #0f172a; font-size: 13px; }
+  .simp-desktop-topbar > div { display: flex; gap: 25px; color: #64748b; font-size: 12px; }
+  .simp-desktop-topbar a:hover { color: #6f4e22; }
   .simp-app-content > div:not(.simp-desktop-topbar) { min-height: calc(100dvh - 76px); }
   .simp-app-content > div > header { max-width: 1180px; margin-inline: auto; padding: 30px 40px 20px; }
   .simp-app-content > div > main { max-width: 1180px; margin-inline: auto; padding: 24px 40px 64px; }
@@ -241,10 +301,11 @@
 .simp-admin-console .admin-user-grid > * { min-width: 0; }
 .simp-admin-console .admin-user-grid > div:last-child { grid-column: 1 / -1; }
 .simp-admin-console p { overflow-wrap: anywhere; }
-.simp-demo-banner { padding: 12px 24px; border-bottom: 1px solid #d5b77d33; background: #d5b77d0c; color: #e0c797; font-size: 12px; line-height: 1.6; }
+.simp-demo-banner { padding: 12px 24px; border-bottom: 1px solid #e7d9bd; background: #fbf6ea; color: #6f4e22; font-size: 12px; line-height: 1.6; }
 
 /* ---- Admin console light theme (scoped to .simp-admin-console) ---- */
 /* Light SIMP admin theme. All rules remain scoped to the admin console. */
+
 .simp-admin-console,
 .simp-admin-console.text-white,
 .simp-admin-console.bg-ink-950,

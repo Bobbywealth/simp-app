@@ -41,7 +41,7 @@ export default function NotFound() {
         <SimpLogo size={72} variant="emblem" />
         <p className="mt-6 text-[10px] font-semibold uppercase tracking-[0.32em] text-gold-300">404</p>
         <h1 className="display-heading mt-3 text-2xl font-light">We can&apos;t find that page.</h1>
-        <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/55">
+        <p className="mt-3 max-w-xs text-sm leading-relaxed text-white/60">
           The link may be broken, or the page may have moved in a recent update.
         </p>
         <button
@@ -55,7 +55,7 @@ export default function NotFound() {
         <button
           type="button"
           onClick={() => window.open('https://mysimp.com/support', '_blank', 'noopener,noreferrer')}
-          className="mt-3 min-h-11 w-full max-w-xs text-xs uppercase tracking-[0.15em] text-white/45 hover:text-white/70"
+          className="mt-3 min-h-11 w-full max-w-xs text-xs uppercase tracking-[0.15em] text-white/60 hover:text-white/70"
         >
           Get help
         </button>

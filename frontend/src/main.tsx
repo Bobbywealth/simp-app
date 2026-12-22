@@ -73,8 +73,8 @@ function RootErrorFallback() {
     <div
       style={{
         minHeight: '100vh',
-        background: '#0a0a0a',
-        color: '#f5f1ea',
+        background: '#f6f7f9',
+        color: '#0f172a',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -85,15 +85,15 @@ function RootErrorFallback() {
       }}
     >
       <h1 style={{ fontWeight: 300, fontSize: 28, margin: '0 0 12px' }}>Something went wrong.</h1>
-      <p style={{ color: '#a59b87', margin: '0 0 24px', textAlign: 'center', maxWidth: 480 }}>
+      <p style={{ color: '#475569', margin: '0 0 24px', textAlign: 'center', maxWidth: 480 }}>
         We logged the crash and our team will look at it. Please reload the page to try again.
       </p>
       <button
         type="button"
         onClick={() => window.location.reload()}
         style={{
-          background: '#d4a93a',
-          color: '#0a0a0a',
+          background: '#85602d',
+          color: '#ffffff',
           border: 'none',
           padding: '12px 24px',
           fontSize: 15,

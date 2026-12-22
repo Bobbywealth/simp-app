@@ -22,7 +22,7 @@ export function ProfileStrengthBar({ completion, onEdit }: ProfileStrengthBarPro
           Profile strength
         </p>
         <p className={`text-xs font-semibold ${
-          tone === 'complete' ? 'text-emerald-300' : tone === 'high' ? 'text-gold-200' : tone === 'mid' ? 'text-gold-200/80' : 'text-white/60'
+          tone === 'complete' ? 'text-emerald-700' : tone === 'high' ? 'text-gold-200' : tone === 'mid' ? 'text-gold-200' : 'text-white/60'
         }`}>{percent}%</p>
       </div>
       <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -35,7 +35,7 @@ export function ProfileStrengthBar({ completion, onEdit }: ProfileStrengthBarPro
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         {isComplete ? (
-          <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-emerald-200">
+          <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-emerald-700">
             Looking great
           </span>
         ) : (
@@ -52,7 +52,7 @@ export function ProfileStrengthBar({ completion, onEdit }: ProfileStrengthBarPro
           <button
             type="button"
             onClick={onEdit}
-            className="ml-auto rounded-full border border-white/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/55 hover:border-gold-400/40 hover:text-gold-200"
+            className="ml-auto rounded-full border border-white/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60 hover:border-gold-400/40 hover:text-gold-200"
           >
             Edit
           </button>
