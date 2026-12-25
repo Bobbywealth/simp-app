@@ -3,8 +3,8 @@ import { Prisma } from '@prisma/client';
 import type { PushPlatform } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { env } from '../config/env.js';
-import { createAuthActionToken, consumeAuthActionToken } from './auth-token.service.js';
-import { sendPasswordResetEmail, sendVerificationEmail } from './email.service.js';
+import { createAuthActionToken, consumeAuthActionToken, reserveEmailActionToken } from './auth-token.service.js';
+import { assertEmailConfigured, sendPasswordResetEmail, sendVerificationEmail } from './email.service.js';
 import { hashPassword, verifyPassword } from '../utils/password.js';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
@@ -87,21 +87,19 @@ export async function signup(input: SignupInput, context: SessionContext = {}) {
     throw error;
   }
 
-  const verificationToken = await createAuthActionToken(
-    user.id,
-    'EMAIL_VERIFICATION',
-    24 * 60 * 60 * 1_000,
-  );
-  let verificationEmailSent = true;
+  let verificationEmailSent = false;
   try {
-    await sendVerificationEmail(user.email, verificationToken);
-  } catch (error) {
-    verificationEmailSent = false;
-    logger.warn({
-      event: 'verification_email_deferred',
-      userId: user.id,
-      reason: error instanceof Error ? error.message : 'unknown',
-    });
+    assertEmailConfigured();
+    const verificationToken = await reserveEmailActionToken(
+      user.id, 'EMAIL_VERIFICATION', 24 * 60 * 60 * 1_000,
+    );
+    if (verificationToken) {
+      await sendVerificationEmail(user.email, verificationToken);
+      verificationEmailSent = true;
+    }
+  } catch {
+    // Account creation succeeded; the owner can sign in and retry verification.
+    logger.warn({ event: 'verification_email_deferred' });
   }
 
   return {
@@ -329,11 +327,13 @@ export async function revokeSession(userId: string, familyId: string) {
 export async function resendVerification(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new AuthError('user_not_found', 404, 'Account not found.');
-  if (user.emailVerified) return { alreadyVerified: true };
+  if (user.emailVerified) return { alreadyVerified: true, verificationEmailSent: false };
 
-  const token = await createAuthActionToken(user.id, 'EMAIL_VERIFICATION', 24 * 60 * 60 * 1_000);
+  assertEmailConfigured();
+  const token = await reserveEmailActionToken(user.id, 'EMAIL_VERIFICATION', 24 * 60 * 60 * 1_000);
+  if (!token) return { alreadyVerified: true, verificationEmailSent: false };
   await sendVerificationEmail(user.email, token);
-  return { alreadyVerified: false };
+  return { alreadyVerified: false, verificationEmailSent: true };
 }
 
 export async function verifyEmail(token: string): Promise<{ userId: string }> {
@@ -347,18 +347,14 @@ export async function verifyEmail(token: string): Promise<{ userId: string }> {
 }
 
 export async function requestPasswordReset(email: string) {
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || user.status !== 'ACTIVE') return;
-
-  const token = await createAuthActionToken(user.id, 'PASSWORD_RESET', 30 * 60 * 1_000);
   try {
-    await sendPasswordResetEmail(user.email, token);
-  } catch (error) {
-    logger.warn({
-      event: 'password_reset_email_deferred',
-      userId: user.id,
-      reason: error instanceof Error ? error.message : 'unknown',
-    });
+    assertEmailConfigured();
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user || user.status !== 'ACTIVE') return;
+    const token = await reserveEmailActionToken(user.id, 'PASSWORD_RESET', 30 * 60 * 1_000);
+    if (token) await sendPasswordResetEmail(user.email, token);
+  } catch {
+    logger.warn({ event: 'password_reset_email_deferred' });
   }
 }
 

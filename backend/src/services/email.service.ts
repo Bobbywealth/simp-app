@@ -11,91 +11,64 @@ type EmailMessage = {
 };
 
 export function emailConfigured(): boolean {
-  return env.EMAIL_PROVIDER !== 'disabled';
+  return Boolean(
+    (env.EMAIL_PROVIDER === 'resend' && env.RESEND_API_KEY && env.EMAIL_FROM) ||
+    (env.EMAIL_PROVIDER === 'webhook' && env.EMAIL_WEBHOOK_URL && env.EMAIL_FROM)
+  );
+}
+
+export function assertEmailConfigured(): void {
+  if (!emailConfigured()) {
+    throw new AppError('email_unavailable', 503, 'Email delivery is temporarily unavailable. Please try again later.');
+  }
 }
 
 export async function sendEmail(message: EmailMessage): Promise<void> {
-  if (env.EMAIL_PROVIDER === 'disabled') {
-    throw new AppError(
-      'email_unavailable',
-      503,
-      'Email delivery is temporarily unavailable. Please try again later.',
-    );
-  }
-
-  if (env.EMAIL_PROVIDER === 'console') {
-    if (env.NODE_ENV === 'production') {
-      throw new AppError('email_unavailable', 503, 'Email delivery is not configured.');
-    }
-    // In dev, log the full body so the verification/reset URL is copy-pasteable
-    // from the terminal instead of needing an SMTP catcher.
-    const urlMatch = message.text.match(/https?:\/\/\S+/);
-    logger.info(
-      {
-        event: 'development_email',
-        to: message.to,
-        subject: message.subject,
-        url: urlMatch?.[0],
-        text: message.text,
-      },
-      message.text,
-    );
-    return;
-  }
-
-  if (env.EMAIL_PROVIDER === 'resend') {
-    const response = await fetch('https://api.resend.com/emails', {
+  assertEmailConfigured();
+  const provider = env.EMAIL_PROVIDER;
+  const resend = provider === 'resend';
+  let response: Response;
+  try {
+    response = await fetch(resend ? 'https://api.resend.com/emails' : env.EMAIL_WEBHOOK_URL!, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
+      headers: resend
+        ? { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }
+        : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(resend ? {
         from: env.EMAIL_FROM,
         to: [message.to],
         subject: message.subject,
         text: message.text,
         html: message.html,
-      }),
+      } : message),
+      signal: AbortSignal.timeout(8_000),
+      redirect: 'error',
     });
-    if (!response.ok) {
-      logger.error({ event: 'email_delivery_failed', provider: 'resend', status: response.status });
-      throw new AppError('email_delivery_failed', 502, 'We could not send that email. Try again.');
-    }
-    return;
+  } catch {
+    // Never log recipients, message bodies, link tokens or provider exceptions.
+    logger.error({ event: 'email_delivery_unconfirmed', provider });
+    throw new AppError('email_delivery_unconfirmed', 503, 'Email delivery could not be confirmed. Please check your inbox before trying again.');
   }
-
-  const response = await fetch(env.EMAIL_WEBHOOK_URL!, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(message),
-  });
   if (!response.ok) {
-    logger.error({ event: 'email_delivery_failed', provider: 'webhook', status: response.status });
-    throw new AppError('email_delivery_failed', 502, 'We could not send that email. Try again.');
+    logger.error({ event: 'email_delivery_failed', provider, status: response.status });
+    throw new AppError('email_delivery_failed', 502, 'We could not send that email. Try again later.');
   }
 }
 
 export async function sendVerificationEmail(to: string, token: string): Promise<void> {
   const url = `${env.FRONTEND_URL.replace(/\/$/, '')}/verify-email?token=${encodeURIComponent(token)}`;
   if (await recipientBounced(to)) {
-    logger.warn({ event: 'verification_email_skipped_bounced', to });
-    return;
+    logger.warn({ event: 'verification_email_skipped_bounced' });
+    throw new AppError('email_delivery_suppressed', 503, 'Email delivery is temporarily unavailable for this address.');
   }
   const template = verificationEmail({ to, verifyUrl: url });
   await sendEmail({ to, subject: template.subject, text: template.text, html: template.html });
 }
 
 export async function sendPasswordResetEmail(to: string, token: string): Promise<void> {
-  // Avoid leaking whether the email exists — return early without sending
-  // when the address is clearly malformed. We don't validate format here
-  // because login already requires a valid email at signup; the worst case
-  // is a 4xx from the provider, which we log but don't surface to the
-  // caller (requestPasswordReset is intentionally fire-and-forget).
-  if (!to.includes('@')) return;
-  if (await recipientBounced(to)) {
-    logger.warn({ event: 'password_reset_email_skipped_bounced', to });
-    return;
+  if (!to.includes('@') || await recipientBounced(to)) {
+    logger.warn({ event: 'password_reset_email_suppressed' });
+    throw new AppError('email_delivery_suppressed', 503, 'Email delivery is temporarily unavailable.');
   }
   const url = `${env.FRONTEND_URL.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
   const template = passwordResetEmail({ to, resetUrl: url });

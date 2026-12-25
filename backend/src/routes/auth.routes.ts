@@ -5,6 +5,7 @@ import { AppError } from '../utils/errors.js';
 import { refreshTtlMs } from '../utils/jwt.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import * as authService from '../services/auth.service.js';
+import { emailConfigured } from '../services/email.service.js';
 import { trackAnalytics } from '../services/analytics.service.js';
 import {
   appleSignInSchema,
@@ -108,11 +109,16 @@ authRouter.post('/logout', async (req, res, next) => {
 authRouter.post('/forgot-password', async (req, res, next) => {
   try {
     const { email } = forgotPasswordSchema.parse(req.body);
-    await authService.requestPasswordReset(email);
+    // The response depends only on global delivery configuration, never
+    // whether this address has an account, or on provider response timing.
+    const deliveryAvailable = emailConfigured();
     res.status(202).json({
       ok: true,
-      message: 'If an account exists for that email, a reset link is on its way.',
+      message: deliveryAvailable
+        ? 'Request received. If the address is eligible and delivery succeeds, a reset link may arrive. Check your inbox and spam folder; try again later if needed.'
+        : 'Email delivery is temporarily unavailable. Please try again later.',
     });
+    if (deliveryAvailable) setImmediate(() => { void authService.requestPasswordReset(email); });
   } catch (error) {
     next(error);
   }

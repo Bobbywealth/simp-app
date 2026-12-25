@@ -57,7 +57,7 @@ services:
         value: simp/profile-photos
 
       - key: EMAIL_PROVIDER
-        value: console
+        value: resend
       - key: EMAIL_FROM
         sync: false
       - key: RESEND_API_KEY

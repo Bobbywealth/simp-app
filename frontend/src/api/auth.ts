@@ -106,7 +106,7 @@ export const verifyEmail = (token: string) =>
   });
 
 export const resendVerification = () =>
-  apiFetch<{ ok: boolean; alreadyVerified: boolean }>('/auth/resend-verification', {
+  apiFetch<{ ok: boolean; alreadyVerified: boolean; verificationEmailSent?: boolean }>('/auth/resend-verification', {
     method: 'POST',
   });
 
