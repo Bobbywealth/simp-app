@@ -1539,7 +1539,7 @@ test("session revocation persists an audit record", async () => {
   assert.equal(audit.data.metadata.operation, "REVOKE_SESSIONS");
   assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.data?.revokedAt instanceof Date && write.data?.reuseDetectedAt instanceof Date));
   assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.revokedAt?.not === null && write.data?.reuseDetectedAt instanceof Date));
-  assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.platform?.in?.includes("IOS") && write.data?.active === false));
+  assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.active === true && write.where?.platform === undefined && write.data?.active === false));
 });
 test("admin cannot revoke a super-admin session", async () => {
   const f = adminFixture({ target: { role: "SUPER_ADMIN" } });
