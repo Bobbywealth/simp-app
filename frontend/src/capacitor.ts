@@ -129,11 +129,8 @@ export async function getDeviceContext(): Promise<{
  *   - `google-services.json` in `frontend/android/app/`
  *   - The `com.google.gms.google-services` Gradle plugin applied.
  *
- * If those config files aren't in place, this function still returns
- * `'granted'` if permission was granted but `onToken` will never fire
- * because the native SDK won't bootstrap. The backend will simply have
- * no token to send to — pushes for that device are silently dropped
- * (the dispatch service marks missing tokens as `active=false`).
+ * If the SDK is unconfigured or token registration fails, return
+ * unsupported rather than reporting a successful enablement.
  */
 export async function requestNativePushPermission(callbacks: {
   onToken: (token: string) => void | Promise<void>;
@@ -147,16 +144,20 @@ export async function requestNativePushPermission(callbacks: {
     if (permission.receive !== 'granted') return 'denied';
 
     await FirebaseMessaging.removeAllListeners();
-    await FirebaseMessaging.addListener('tokenReceived', ({ token }) => void callbacks.onToken(token));
+    await FirebaseMessaging.addListener('tokenReceived', ({ token }) => {
+      void Promise.resolve().then(() => callbacks.onToken(token)).catch(() => undefined);
+    });
     await FirebaseMessaging.addListener(
       'notificationActionPerformed',
       ({ notification }) => {
         const data = (notification.data ?? {}) as Record<string, unknown>;
         const route = data.route;
-        if (typeof route === 'string' && route.startsWith('/')) callbacks.onRoute(route);
+        if (typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') && !route.includes('\\')) callbacks.onRoute(route);
       },
     );
-    await FirebaseMessaging.getToken();
+    const { token } = await FirebaseMessaging.getToken();
+    if (!token) return 'unsupported';
+    await callbacks.onToken(token);
     return 'granted';
   } catch {
     // Plugin missing or Firebase not configured — treat as unsupported
@@ -185,13 +186,15 @@ export async function ensurePushTokenRegistered(callbacks: {
     if (permission.receive !== 'granted') return 'not-granted';
 
     await FirebaseMessaging.removeAllListeners();
-    await FirebaseMessaging.addListener('tokenReceived', ({ token }) => void callbacks.onToken(token));
+    await FirebaseMessaging.addListener('tokenReceived', ({ token }) => {
+      void Promise.resolve().then(() => callbacks.onToken(token)).catch(() => undefined);
+    });
     await FirebaseMessaging.addListener(
       'notificationActionPerformed',
       ({ notification }) => {
         const data = (notification.data ?? {}) as Record<string, unknown>;
         const route = data.route;
-        if (typeof route === 'string' && route.startsWith('/')) callbacks.onRoute(route);
+        if (typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') && !route.includes('\\')) callbacks.onRoute(route);
       },
     );
     const { token } = await FirebaseMessaging.getToken();
@@ -199,7 +202,7 @@ export async function ensurePushTokenRegistered(callbacks: {
       await callbacks.onToken(token);
       return 'already-registered';
     }
-    return 'registered';
+    return 'unsupported';
   } catch {
     return 'unsupported';
   }
