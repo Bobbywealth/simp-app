@@ -7,6 +7,7 @@ import { logger } from '../utils/logger.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { deleteRoom, stopRecording } from '../services/livekit.service.js';
 import { setRealtimeServer } from './realtime.js';
+import { assertMemberEligibility, counterpartEligible, currentLegalContext, eligibleMemberIds, requireEligiblePair } from '../services/member-eligibility.service.js';
 
 const STREAM_MAX_DURATION_MS = 4 * 60 * 60 * 1_000;
 const STREAM_SWEEP_INTERVAL_MS = 60 * 1_000;
@@ -69,10 +70,12 @@ async function activeLiveParticipant(socket: AuthedSocket, streamId: string) {
 }
 
 async function canJoinLive(userId: string, streamId: string) {
+  let context;
+  try { context = await assertMemberEligibility(userId); } catch { return { ok: false as const, error: 'member_eligibility_required' }; }
   const stream = await prisma.liveStream.findFirst({
     where: { id: streamId, status: 'LIVE', broadcaster: { status: 'ACTIVE' } },
   });
-  if (!stream) return { ok: false as const, error: 'stream_not_live' };
+  if (!stream || !(await counterpartEligible(stream.broadcasterId, context))) return { ok: false as const, error: 'stream_not_live' };
   const [block, moderation] = await Promise.all([
     prisma.block.findFirst({
       where: {
@@ -88,6 +91,26 @@ async function canJoinLive(userId: string, streamId: string) {
   ]);
   if (block || moderation?.removedAt) return { ok: false as const, error: 'stream_unavailable' };
   return { ok: true as const, stream, moderation };
+}
+
+async function leaveViewer(socket: AuthedSocket, streamId: string) {
+  if (broadcasters.get(streamId) === socket.id) return;
+  const set = viewers.get(streamId);
+  if (!set?.delete(socket.id)) return;
+  socket.leave(`stream:${streamId}`);
+  if (socket.data.streamId === streamId) delete socket.data.streamId;
+  await prisma.liveStream.updateMany({ where: { id: streamId, status: 'LIVE' }, data: { viewerCount: set.size } }).catch(() => undefined);
+  io?.to(`stream:${streamId}`).emit('live:viewer-count', { viewerCount: set.size });
+}
+
+async function eligibleSignal(socket: AuthedSocket, target: string, streamId: string) {
+  const peer = io?.sockets.sockets.get(target) as AuthedSocket | undefined;
+  if (!peer || !(await activeLiveParticipant(socket, streamId)) || !(await activeLiveParticipant(peer, streamId))) return false;
+  try {
+    await requireEligiblePair(socket.data.userId, peer.data.userId);
+    const block = await prisma.block.findFirst({ where: { OR: [{ blockerId: socket.data.userId, blockedId: peer.data.userId }, { blockerId: peer.data.userId, blockedId: socket.data.userId }] } });
+    return !block;
+  } catch { return false; }
 }
 
 export function attachLiveSocket(httpServer: HttpServer) {
@@ -124,21 +147,12 @@ export function attachLiveSocket(httpServer: HttpServer) {
     try {
       const claims = verifyAccessToken(token);
       if (claims.typ !== 'access') return next(new Error('invalid_token_type'));
-      const user = await prisma.user.findUnique({
-        where: { id: claims.sub },
-        select: { status: true, suspendedUntil: true },
-      });
-      const suspended =
-        user?.status === 'SUSPENDED' &&
-        (!user.suspendedUntil || user.suspendedUntil > new Date());
-      if (!user || user.status === 'BANNED' || user.status === 'DELETED' || suspended) {
-        return next(new Error('account_unavailable'));
-      }
+      await assertMemberEligibility(claims.sub);
       socket.data.userId = claims.sub;
       socket.data.authorizedConversations = new Set<string>();
       return next();
-    } catch {
-      return next(new Error('invalid_token'));
+    } catch (error) {
+      return next(new Error((error as {code?:string})?.code ?? 'invalid_token'));
     }
   });
 
@@ -146,6 +160,12 @@ export function attachLiveSocket(httpServer: HttpServer) {
     const socket = rawSocket as AuthedSocket;
     const userId = socket.data.userId;
     socket.join(`user:${userId}`);
+    // Recheck live eligibility on member actions; cleanup is always available.
+    socket.use(async ([event], next) => {
+      if (['conversation:leave','live:leave','live:end'].includes(event)) return next();
+      try { await assertMemberEligibility(userId); return next(); }
+      catch (error) { socket.emit('member:eligibility-required', { error: (error as {code?:string})?.code ?? 'member_eligibility_required' }); socket.disconnect(true); return next(new Error('member_eligibility_required')); }
+    });
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -308,6 +328,8 @@ export function attachLiveSocket(httpServer: HttpServer) {
       if (!streamId) return;
       const allowed = await canJoinLive(userId, streamId);
       if (!allowed.ok) { socket.emit('live:error', { error: allowed.error }); return; }
+      if (broadcasters.get(streamId) === socket.id) return;
+      if (socket.data.streamId && socket.data.streamId !== streamId) await leaveViewer(socket, socket.data.streamId);
       socket.data.streamId = streamId;
       socket.join(`stream:${streamId}`);
       const set = viewers.get(streamId) ?? new Set<string>();
@@ -325,24 +347,26 @@ export function attachLiveSocket(httpServer: HttpServer) {
       io?.to(`stream:${streamId}`).emit('live:viewer-count', { viewerCount: set.size });
     });
 
+    socket.on('live:leave', async (payload: { streamId?: string }) => { if (payload?.streamId) await leaveViewer(socket, payload.streamId); });
+
     socket.on(
       'live:offer',
-      (payload: { streamId?: string; to?: string; sdp?: unknown }) => {
+      async (payload: { streamId?: string; to?: string; sdp?: unknown }) => {
         const streamId = payload?.streamId;
         const target = payload?.to;
         if (!streamId || !target || broadcasters.get(streamId) !== socket.id) return;
-        if (!viewers.get(streamId)?.has(target)) return;
+        if (!viewers.get(streamId)?.has(target) || !(await eligibleSignal(socket,target,streamId))) return;
         io?.to(target).emit('live:offer', { from: socket.id, sdp: payload.sdp });
       },
     );
 
     socket.on(
       'live:answer',
-      (payload: { streamId?: string; to?: string; sdp?: unknown }) => {
+      async (payload: { streamId?: string; to?: string; sdp?: unknown }) => {
         const streamId = payload?.streamId;
         const target = payload?.to;
         if (!streamId || !target || !viewers.get(streamId)?.has(socket.id)) return;
-        if (broadcasters.get(streamId) !== target) return;
+        if (broadcasters.get(streamId) !== target || !(await eligibleSignal(socket,target,streamId))) return;
         io?.to(target).emit('live:answer', { from: socket.id, sdp: payload.sdp });
       },
     );
@@ -355,7 +379,7 @@ export function attachLiveSocket(httpServer: HttpServer) {
         if (!streamId || !target || !(await activeLiveParticipant(socket, streamId))) return;
         const broadcaster = broadcasters.get(streamId);
         const targetIsParticipant = broadcaster === target || viewers.get(streamId)?.has(target);
-        if (!targetIsParticipant) return;
+        if (!targetIsParticipant || !(await eligibleSignal(socket,target,streamId))) return;
         io?.to(target).emit('live:ice', { from: socket.id, candidate: payload.candidate });
       },
     );
@@ -364,6 +388,7 @@ export function attachLiveSocket(httpServer: HttpServer) {
       const streamId = payload?.streamId;
       const body = payload?.body?.trim();
       if (!streamId || !body || body.length > 280 || !(await activeLiveParticipant(socket, streamId))) return;
+      if (!(await canJoinLive(userId,streamId)).ok) { socket.emit('live:error',{error:'stream_unavailable'}); return; }
       if (!allowedEvent(`live-chat:${socket.id}`, 5, 10_000)) {
         socket.emit('live:error', { error: 'chat_rate_limited' });
         return;
@@ -392,6 +417,7 @@ export function attachLiveSocket(httpServer: HttpServer) {
     socket.on('live:heart', async (payload: { streamId?: string }) => {
       const streamId = payload?.streamId;
       if (!streamId || !(await activeLiveParticipant(socket, streamId))) return;
+      if (!(await canJoinLive(userId,streamId)).ok) return;
       if (!allowedEvent(`live-heart:${socket.id}`, 20, 10_000)) return;
       try {
         const stream = await prisma.$transaction(async (tx) => {
@@ -452,6 +478,23 @@ export function attachLiveSocket(httpServer: HttpServer) {
       }
     });
   });
+
+  let checkingEligibility = false;
+  const eligibilitySweep = setInterval(async () => {
+    if (!io || checkingEligibility) return;
+    checkingEligibility = true;
+    const connected = [...io.sockets.sockets.values()] as AuthedSocket[];
+    try {
+      const legal = await currentLegalContext();
+      const ids = [...new Set(connected.map(s => s.data.userId))];
+      const valid = new Set<string>();
+      for (let i=0; i<ids.length; i+=200) for (const id of await eligibleMemberIds(ids.slice(i,i+200), legal)) valid.add(id);
+      for (const socket of connected) if (!valid.has(socket.data.userId)) socket.disconnect(true);
+    } catch {
+      for (const socket of connected) socket.disconnect(true);
+    } finally { checkingEligibility = false; }
+  }, 30_000);
+  eligibilitySweep.unref();
 
   const sweep = setInterval(async () => {
     try {

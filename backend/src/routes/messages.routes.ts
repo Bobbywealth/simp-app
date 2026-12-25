@@ -2,7 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
-import { requireAuth, requireVerifiedEmail, type AuthedRequest } from '../middleware/auth.js';
+import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
+import { eligibleMemberWhere, eligibleMemberIds, requireEligiblePair } from '../services/member-eligibility.service.js';
 import { AppError } from '../utils/errors.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 import {
@@ -27,7 +29,7 @@ const sendSchema = z.object({
 );
 const receiptSchema = z.object({ throughMessageId: z.string().min(1).optional() });
 
-messagesRouter.get('/conversations', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.get('/conversations', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const userId = req.userId!;
     const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit ?? '20'), 10) || 20));
@@ -45,8 +47,8 @@ messagesRouter.get('/conversations', requireAuth, async (req: AuthedRequest, res
           OR: [{ userAId: userId }, { userBId: userId }],
           userAId: { notIn: blockedIds },
           userBId: { notIn: blockedIds },
-          userA: { status: 'ACTIVE' },
-          userB: { status: 'ACTIVE' },
+          userA: eligibleMemberWhere(memberContext(req), memberContext(req).email),
+          userB: eligibleMemberWhere(memberContext(req), memberContext(req).email),
         },
       },
       include: {
@@ -67,8 +69,9 @@ messagesRouter.get('/conversations', requireAuth, async (req: AuthedRequest, res
     });
     const hasMore = conversations.length > limit;
     const page = hasMore ? conversations.slice(0, limit) : conversations;
+    const eligible = await eligibleMemberIds(page.map((c) => c.match.userAId === userId ? c.match.userBId : c.match.userAId), memberContext(req), memberContext(req).email);
     res.json({
-      conversations: page.map((conversation) => {
+      conversations: page.filter((c) => eligible.has(c.match.userAId === userId ? c.match.userBId : c.match.userAId)).map((conversation) => {
         const other =
           conversation.match.userAId === userId
             ? conversation.match.userB
@@ -105,7 +108,7 @@ messagesRouter.get('/conversations', requireAuth, async (req: AuthedRequest, res
   }
 });
 
-messagesRouter.get('/conversations/unread-count', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.get('/conversations/unread-count', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const count = await prisma.message.count({
       where: {
@@ -116,6 +119,8 @@ messagesRouter.get('/conversations/unread-count', requireAuth, async (req: Authe
           match: {
             isActive: true,
             OR: [{ userAId: req.userId! }, { userBId: req.userId! }],
+            userA: eligibleMemberWhere(memberContext(req), memberContext(req).email),
+            userB: eligibleMemberWhere(memberContext(req), memberContext(req).email),
           },
         },
       },
@@ -126,13 +131,17 @@ messagesRouter.get('/conversations/unread-count', requireAuth, async (req: Authe
   }
 });
 
-messagesRouter.post('/matches/:matchId/conversation', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.post('/matches/:matchId/conversation', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const match = await prisma.match.findUnique({ where: { id: req.params.matchId } });
     if (!match || (match.userAId !== req.userId && match.userBId !== req.userId)) {
       throw new AppError('match_not_found', 404, 'Match not found.');
     }
     if (!match.isActive) throw new AppError('match_inactive', 409, 'This match is no longer active.');
+    const otherId = match.userAId === req.userId ? match.userBId : match.userAId;
+    await requireEligiblePair(req.userId!, otherId);
+    const block = await prisma.block.findFirst({ where: { OR: [{ blockerId: req.userId!, blockedId: otherId }, { blockerId: otherId, blockedId: req.userId! }] } });
+    if (block) throw new AppError('messaging_blocked', 403, 'Messaging is unavailable.');
     const conversation = await prisma.conversation.upsert({
       where: { matchId: match.id },
       create: { matchId: match.id },
@@ -144,7 +153,7 @@ messagesRouter.post('/matches/:matchId/conversation', requireAuth, async (req: A
   }
 });
 
-messagesRouter.get('/conversations/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.get('/conversations/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const result = await prisma.$transaction(async (tx) => authorizeConversation(tx, req.params.id!, req.userId!));
     const other = result.other;
@@ -164,7 +173,7 @@ messagesRouter.get('/conversations/:id', requireAuth, async (req: AuthedRequest,
   }
 });
 
-messagesRouter.get('/conversations/:id/messages', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.get('/conversations/:id/messages', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const conversationId = req.params.id!;
     const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit ?? '40'), 10) || 40));
@@ -194,8 +203,7 @@ messagesRouter.get('/conversations/:id/messages', requireAuth, async (req: Authe
 
 messagesRouter.post(
   '/conversations/:id/messages',
-  requireAuth,
-  requireVerifiedEmail,
+  requireAuth, requireMemberEligibility,
   async (req: AuthedRequest, res, next) => {
     try {
       const input = sendSchema.parse(req.body);
@@ -221,7 +229,7 @@ messagesRouter.post(
   },
 );
 
-messagesRouter.post('/conversations/:id/delivered', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.post('/conversations/:id/delivered', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const input = receiptSchema.parse(req.body);
     const result = await markMessagesDelivered(req.params.id!, req.userId!, input.throughMessageId);
@@ -237,7 +245,7 @@ messagesRouter.post('/conversations/:id/delivered', requireAuth, async (req: Aut
   }
 });
 
-messagesRouter.post('/conversations/:id/read', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.post('/conversations/:id/read', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const input = receiptSchema.parse(req.body);
     const result = await markMessagesRead(req.params.id!, req.userId!, input.throughMessageId);
@@ -253,7 +261,7 @@ messagesRouter.post('/conversations/:id/read', requireAuth, async (req: AuthedRe
   }
 });
 
-messagesRouter.get('/messages/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+messagesRouter.get('/messages/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const message = await prisma.message.findUnique({
       where: { id: req.params.id },
@@ -264,6 +272,7 @@ messagesRouter.get('/messages/:id', requireAuth, async (req: AuthedRequest, res,
     if (!match || (match.userAId !== req.userId && match.userBId !== req.userId)) {
       throw new AppError('message_not_found', 404, 'Message not found.');
     }
+    await prisma.$transaction((tx) => authorizeConversation(tx, message.conversationId, req.userId!));
     res.json(message);
   } catch (error) {
     next(error);

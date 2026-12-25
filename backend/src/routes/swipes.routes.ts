@@ -1,10 +1,11 @@
-import { discoveryAudience } from '../utils/demo-accounts.js';
 import { Prisma } from '@prisma/client';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
-import { requireAuth, requireVerifiedEmail, type AuthedRequest } from '../middleware/auth.js';
+import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
+import { eligibleMemberWhere, eligibleMemberIds, requireEligiblePair } from '../services/member-eligibility.service.js';
 import { AppError } from '../utils/errors.js';
 import { consumeSwipeAllowance, getTodayUsage, utcUsageDay } from '../services/swipe-rate-limit.js';
 import { env } from '../config/env.js';
@@ -39,7 +40,7 @@ async function serializable<T>(work: (tx: Prisma.TransactionClient) => Promise<T
 
 swipesRouter.post(
   '/swipes',
-  requireAuth,
+  requireAuth, requireMemberEligibility,
   async (req: AuthedRequest, res, next) => {
     try {
       const swiperId = req.userId!;
@@ -54,11 +55,12 @@ swipesRouter.post(
       }
 
       const result = await serializable(async (tx) => {
+        const context = await requireEligiblePair(swiperId, input.swipedId, tx);
         const [target, blocked, existing] = await Promise.all([
           tx.user.findFirst({
             where: {
               id: input.swipedId,
-              ...discoveryAudience(actor.email),
+              AND: [eligibleMemberWhere(context, actor.email)],
               status: 'ACTIVE',
               emailVerified: true,
               profile: { profileCompletedAt: { not: null } },
@@ -243,7 +245,7 @@ swipesRouter.get('/swipes/usage', requireAuth, async (req: AuthedRequest, res, n
   }
 });
 
-swipesRouter.get('/swipes/received-notes', requireAuth, async (req: AuthedRequest, res, next) => {
+swipesRouter.get('/swipes/received-notes', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit ?? '20'), 10) || 20));
     const notes = await prisma.swipe.findMany({
@@ -251,7 +253,7 @@ swipesRouter.get('/swipes/received-notes', requireAuth, async (req: AuthedReques
         swipedId: req.userId!,
         action: { in: ['LIKE', 'SUPERLIKE'] },
         note: { not: null },
-        swiper: { status: 'ACTIVE' },
+        swiper: eligibleMemberWhere(memberContext(req), memberContext(req).email),
       },
       include: {
         swiper: {
@@ -265,8 +267,11 @@ swipesRouter.get('/swipes/received-notes', requireAuth, async (req: AuthedReques
       orderBy: { createdAt: 'desc' },
       take: limit,
     });
+    const eligible = await eligibleMemberIds(notes.map((n) => n.swiperId), memberContext(req), memberContext(req).email);
+    const blocks = await prisma.block.findMany({ where: { OR: [{ blockerId: req.userId! }, { blockedId: req.userId! }] }, select: { blockerId: true, blockedId: true } });
+    const blocked = new Set(blocks.map((b) => b.blockerId === req.userId ? b.blockedId : b.blockerId));
     res.json({
-      notes: notes.map((note) => ({
+      notes: notes.filter((n) => eligible.has(n.swiperId) && !blocked.has(n.swiperId)).map((note) => ({
         swipeId: note.id,
         fromUserId: note.swiperId,
         fromName: note.swiper.profile?.displayName ?? 'Someone',

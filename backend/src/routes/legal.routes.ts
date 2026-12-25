@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { currentDocQuery, currentLegalContext, isAdultBirthDate } from '../services/member-eligibility.service.js';
+import { AppError } from '../utils/errors.js';
 
 export const legalRouter = Router();
 
@@ -25,26 +27,14 @@ legalRouter.get('/legal/status', requireAuth, async (req: AuthedRequest, res, ne
   try {
     const userId = req.userId!;
 
-    const [user, currentTos, currentPrivacy, tosAccept, privacyAccept] = await Promise.all([
+    const legal = await currentLegalContext();
+    const [user, accepted] = await Promise.all([
       prisma.user.findUnique({ where: { id: userId }, select: { ageConfirmedAt: true } }),
-      prisma.tosVersion.findFirst({
-        where: { type: 'tos' },
-        orderBy: { effectiveAt: 'desc' },
-      }),
-      prisma.tosVersion.findFirst({
-        where: { type: 'privacy' },
-        orderBy: { effectiveAt: 'desc' },
-      }),
-      prisma.tosAcceptance.findFirst({
-        where: { userId, type: 'tos' },
-        orderBy: { acceptedAt: 'desc' },
-      }),
-      prisma.tosAcceptance.findFirst({
-        where: { userId, type: 'privacy' },
-        orderBy: { acceptedAt: 'desc' },
-      }),
+      prisma.tosAcceptance.findMany({ where: { userId }, select: { tosVersionId: true, type: true, version: true, acceptedAt: true }, orderBy: { acceptedAt: 'desc' } }),
     ]);
-
+    const currentTos = legal.tos, currentPrivacy = legal.privacy;
+    const tosAccept = accepted.find((a) => a.tosVersionId === currentTos?.id && a.type === 'tos' && a.version === currentTos?.version);
+    const privacyAccept = accepted.find((a) => a.tosVersionId === currentPrivacy?.id && a.type === 'privacy' && a.version === currentPrivacy?.version);
     res.json({
       ageConfirmed: !!user?.ageConfirmedAt,
       ageConfirmedAt: user?.ageConfirmedAt ?? null,
@@ -71,8 +61,7 @@ legalRouter.get('/legal/status', requireAuth, async (req: AuthedRequest, res, ne
 legalRouter.get('/legal/tos', requireAuth, async (_req, res, next) => {
   try {
     const tos = await prisma.tosVersion.findFirst({
-      where: { type: 'tos' },
-      orderBy: { effectiveAt: 'desc' },
+      ...currentDocQuery('tos'),
     });
     if (!tos) return res.status(404).json({ error: 'tos_not_found' });
     res.json({
@@ -93,8 +82,7 @@ legalRouter.get('/legal/tos', requireAuth, async (_req, res, next) => {
 legalRouter.get('/legal/privacy', requireAuth, async (_req, res, next) => {
   try {
     const privacy = await prisma.tosVersion.findFirst({
-      where: { type: 'privacy' },
-      orderBy: { effectiveAt: 'desc' },
+      ...currentDocQuery('privacy'),
     });
     if (!privacy) return res.status(404).json({ error: 'privacy_not_found' });
     res.json({
@@ -125,6 +113,8 @@ legalRouter.post('/legal/confirm-age', requireAuth, async (req: AuthedRequest, r
   try {
     const userId = req.userId!;
     confirmAgeSchema.parse(req.body);
+    const profile = await prisma.profile.findUnique({ where: { userId }, select: { birthDate: true } });
+    if (profile && !isAdultBirthDate(profile.birthDate)) throw new AppError('adult_profile_required', 403, 'SIMP is for adults 18 and older.');
     const ip =
       (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ??
       req.socket.remoteAddress ??
@@ -161,10 +151,8 @@ legalRouter.post('/legal/accept', requireAuth, async (req: AuthedRequest, res, n
     const userId = req.userId!;
     const { type, version } = acceptDocSchema.parse(req.body);
 
-    const current = await prisma.tosVersion.findUnique({
-      where: { type_version: { type, version } },
-    });
-    if (!current) {
+    const current = await prisma.tosVersion.findFirst(currentDocQuery(type));
+    if (!current || current.version !== version) {
       return res.status(409).json({
         error: 'version_mismatch',
         message:
