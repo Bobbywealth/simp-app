@@ -6,6 +6,9 @@ import {
   EncodedFileOutput,
   EncodedFileType,
   RoomServiceClient,
+  ParticipantInfo_State,
+  TrackSource,
+  TrackType,
   VideoCodec,
   VideoGrant,
   type EncodedOutputs,
@@ -19,6 +22,14 @@ const roomClient = new RoomServiceClient(
   env.LIVEKIT_URL ?? 'https://invalid.livekit.cloud',
   env.LIVEKIT_API_KEY ?? 'invalid',
   env.LIVEKIT_API_SECRET ?? 'invalid',
+);
+// Publication reconciliation has a short timeout so an unavailable
+// provider cannot stall the worker or the host confirmation request.
+const publicationRoomClient = new RoomServiceClient(
+  env.LIVEKIT_URL ?? 'https://invalid.livekit.cloud',
+  env.LIVEKIT_API_KEY ?? 'invalid',
+  env.LIVEKIT_API_SECRET ?? 'invalid',
+  { requestTimeout: 3, failover: false },
 );
 const egressClient = new EgressClient(
   env.LIVEKIT_URL ?? 'https://invalid.livekit.cloud',
@@ -73,10 +84,34 @@ export async function issueLiveToken(input: {
   return { token, url: env.LIVEKIT_URL! };
 }
 
+/** Confirm media from the authoritative provider, not the client or a
+ *  successful token issuance. A failed provider lookup is not evidence
+ *  of publication and never makes a pending stream visible. */
+export async function inspectBroadcasterMedia(streamId: string, broadcasterId: string): Promise<'published' | 'present' | 'missing' | 'unknown'> {
+  if (!livekitPublicConfig()) return 'unknown';
+  try {
+    const participant = await publicationRoomClient.getParticipant(streamId, broadcasterId);
+    if (participant.identity !== broadcasterId) return 'unknown';
+    if (participant.state === ParticipantInfo_State.DISCONNECTED) return 'missing';
+    if (participant.state !== ParticipantInfo_State.ACTIVE) return 'present';
+    const hasTracks = participant.tracks.some((t) => t.source === TrackSource.CAMERA && t.type === TrackType.VIDEO && Boolean(t.sid))
+      && participant.tracks.some((t) => t.source === TrackSource.MICROPHONE && t.type === TrackType.AUDIO && Boolean(t.sid));
+    return hasTracks ? 'published' : 'present';
+  } catch (error) {
+    const failure = error as { code?: string; status?: number; statusCode?: number };
+    return failure.code === 'not_found' || failure.status === 404 || failure.statusCode === 404 ? 'missing' : 'unknown';
+  }
+}
+export async function verifyBroadcasterMedia(streamId: string, broadcasterId: string): Promise<boolean> {
+  return await inspectBroadcasterMedia(streamId, broadcasterId) === 'published';
+}
+
 export async function startRecording(streamId: string): Promise<string | null> {
   if (env.LIVEKIT_RECORDING_ENABLED !== 'true') return null;
   assertConfigured();
   try {
+    const active = await prisma.liveStream.findFirst({ where: { id: streamId, status: 'LIVE' }, select: { id: true } });
+    if (!active) return null;
     // Always write to the default LiveKit Cloud storage. For custom S3
     // buckets, add `LIVEKIT_RECORDING_TEMPLATE` + an S3 EncodedFileOutput
     // — see docs/LIVEKIT_SETUP.md.
@@ -96,10 +131,14 @@ export async function startRecording(streamId: string): Promise<string | null> {
       false,
       false,
     );
-    await prisma.liveStream.update({
-      where: { id: streamId },
+    const saved = await prisma.liveStream.updateMany({
+      where: { id: streamId, status: 'LIVE' },
       data: { recordingEgressId: egress.egressId, recordingUrl: null },
     });
+    if (!saved.count) {
+      await egressClient.stopEgress(egress.egressId);
+      return null;
+    }
     logger.info({ event: 'live_recording_started', streamId, egressId: egress.egressId });
     return egress.egressId;
   } catch (error) {
