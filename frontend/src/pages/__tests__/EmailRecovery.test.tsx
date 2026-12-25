@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import VerifyEmailPending from '../VerifyEmailPending';
 import ForgotPassword from '../ForgotPassword';
+import { rememberPlanInvitation, clearPlanInvitation } from '../../lib/plan-invitation';
 
 const mocks = vi.hoisted(() => ({
   resendVerification: vi.fn(), forgotPassword: vi.fn(), me: vi.fn(), logout: vi.fn(), setUser: vi.fn(), checkMemberEligibility: vi.fn(), memberGateEpoch: vi.fn(() => 1),
@@ -15,7 +16,7 @@ vi.mock('../../store/auth', () => ({
 }));
 vi.mock('../../lib/haptics', () => ({ haptics: { light: vi.fn() } }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => { vi.clearAllMocks(); clearPlanInvitation(); });
 function renderPending(verificationEmailSent?: boolean) {
   render(<MemoryRouter initialEntries={[{ pathname: '/verify-email-pending', state: { verificationEmailSent } }]}><VerifyEmailPending /></MemoryRouter>);
 }
@@ -62,6 +63,17 @@ describe('email recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'I verified my email' }));
     expect(await screen.findByRole('heading', { name: 'Continue profile setup' })).toBeInTheDocument();
     expect(mocks.checkMemberEligibility).toHaveBeenCalledOnce();
+  });
+  it('continues the exact bound invitation after email verification when onboarding is complete', async () => {
+    rememberPlanInvitation('/experiences/invited-plan','verified-account');
+    mocks.me.mockResolvedValue({id:'verified-account',emailVerified:true,profile:{},onboardingCompletedAt:'now'});
+    mocks.checkMemberEligibility.mockResolvedValue(true);
+    render(<MemoryRouter initialEntries={['/verify-email-pending']}><Routes>
+      <Route path="/verify-email-pending" element={<VerifyEmailPending />} />
+      <Route path="/experiences/invited-plan" element={<h1>Invited plan</h1>} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button',{name:'I verified my email'}));
+    expect(await screen.findByRole('heading',{name:'Invited plan'})).toBeInTheDocument();
   });
   it('does not apply a verification result after the account changes', async () => {
     let resolveMe!: (v: unknown) => void;

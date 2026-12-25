@@ -25,6 +25,10 @@ import {
 } from '../lib/experiences';
 import { REPORT_REASONS, reportExperience, type ReportReason } from '../api/moderation';
 import { Button } from '../components/Button';
+import { PlanInvitation } from '../components/PlanInvitation';
+import { consumePlanInvitation } from '../lib/plan-invitation';
+import { useAuth } from '../store/auth';
+import { ApiError } from '../api/client';
 import { Textarea } from '../components/Input';
 import { SimpLogo } from '../components/SimpLogo';
 import { getRealtimeSocket } from '../lib/realtime';
@@ -51,8 +55,10 @@ export default function ExperienceDetail() {
     if (!silent) setLoading(true);
     setError(null);
     setRequestsError(false);
+    const accountId = useAuth.getState().user?.id;
     try {
       const res = await getExperience(id);
+      if (accountId && useAuth.getState().user?.id === accountId && res.id === id) consumePlanInvitation('/experiences/' + id, accountId);
       setDetail(res);
       if (res.isHost) {
         try {
@@ -63,7 +69,8 @@ export default function ExperienceDetail() {
           setRequestsError(true);
         }
       }
-    } catch {
+    } catch (cause) {
+      if (accountId && useAuth.getState().user?.id === accountId && cause instanceof ApiError && cause.status === 404) consumePlanInvitation('/experiences/' + id, accountId);
       if (!silent) setError('Could not load this experience. It may have been removed.');
     } finally {
       if (!silent) setLoading(false);
@@ -360,6 +367,7 @@ export default function ExperienceDetail() {
               </p>
             )}
 
+            {detail.isHost && detail.id === id && <PlanInvitation key={detail.id} plan={detail} />}
             {detail.isHost ? (
               <HostControls
                 detail={detail}

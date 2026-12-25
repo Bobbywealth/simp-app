@@ -1,9 +1,10 @@
-import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'framer-motion';
 import { useAuth } from './store/auth';
 import { memberGateEpoch } from './store/memberGate';
-import { ensurePushTokenRegistered, getDeviceContext } from './capacitor';
+import { ensurePushTokenRegistered, getDeviceContext, isNative } from './capacitor';
+import { canonicalPlanPathFromUrl, invitedPlanPath } from './lib/plan-invitation';
 import { registerPushToken } from './api/notifications';
 import { AppShell } from './components/AppShell';
 import { InstallPrompt } from './components/InstallPrompt';
@@ -50,6 +51,7 @@ const ExperienceDetail = lazy(() => import('./pages/ExperienceDetail'));
 export default function App() {
   const { initialize, ready, user } = useAuth();
   const navigate = useNavigate();
+  const initialPlanLinkHandled = useRef(false);
   const reduceMotion = useReducedMotion();
   // Auto-fire page_viewed + app_backgrounded/foregrounded for funnel analytics.
   // No-ops gracefully if the user is offline (apiFetch swallows errors).
@@ -110,6 +112,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const handler = (event: Event) => {
       const value = (event as CustomEvent<{ url?: string }>).detail?.url;
       if (!value) return;
@@ -117,6 +120,11 @@ export default function App() {
         const parsed = new URL(value);
         let route = parsed.pathname;
         if (parsed.protocol === 'simp:') route = `/${parsed.host}${parsed.pathname}`;
+        if (invitedPlanPath(route) && parsed.protocol !== 'simp:') {
+          const invite = canonicalPlanPathFromUrl(value);
+          if (invite) { initialPlanLinkHandled.current = true; navigate(invite); }
+          return;
+        }
         const allowed = ['/matches/', '/messages/', '/live/', '/experiences/', '/verify-email', '/reset-password'];
         if (allowed.some((prefix) => route.startsWith(prefix))) {
           navigate(`${route}${parsed.search}`);
@@ -126,7 +134,17 @@ export default function App() {
       }
     };
     window.addEventListener('simp:deeplink', handler);
-    return () => window.removeEventListener('simp:deeplink', handler);
+    // The OS may have launched the process before appUrlOpen had a listener.
+    // Retrieve only the canonical plan invite, once, without accepting arbitrary links.
+    if (isNative() && !initialPlanLinkHandled.current) {
+      void import('@capacitor/app').then(({ App }) => App.getLaunchUrl()).then((launch) => {
+        if (cancelled || initialPlanLinkHandled.current) return;
+        initialPlanLinkHandled.current = true;
+        const invite = canonicalPlanPathFromUrl(launch?.url);
+        if (invite) navigate(invite);
+      }).catch(() => { /* Web routing remains available. */ });
+    }
+    return () => { cancelled = true; window.removeEventListener('simp:deeplink', handler); };
   }, [navigate]);
 
   useEffect(() => {

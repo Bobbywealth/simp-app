@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { pendingPlanDestination } from '../lib/plan-invitation';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useForm } from 'react-hook-form';
@@ -108,7 +109,7 @@ export default function Signup() {
       if (result.isNewUser || !meData.profile || !meData.onboardingCompletedAt) {
         navigate('/profile-setup', { replace: true });
       } else {
-        navigate(meData.emailVerified ? '/experiences' : '/verify-email-pending', { replace: true });
+        navigate(meData.emailVerified ? (pendingPlanDestination(meData.id) ?? '/experiences') : '/verify-email-pending', { replace: true });
       }
     } catch (e) {
       haptics.heavy();
