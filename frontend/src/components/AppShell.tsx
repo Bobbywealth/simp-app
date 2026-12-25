@@ -1,3 +1,4 @@
+import { useMemberGate } from '../store/memberGate';
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../store/auth";
@@ -47,9 +48,10 @@ const PUBLIC_PATHS = new Set([
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const user = useAuth((state) => state.user);
+  const gate = useMemberGate((state) => state.gate);
   const [unread, setUnread] = useState(0);
   const enabled = Boolean(
-    user?.emailVerified &&
+    !gate && user?.emailVerified &&
       user.onboardingCompletedAt &&
       !PUBLIC_PATHS.has(pathname) &&
       !pathname.startsWith("/admin"),

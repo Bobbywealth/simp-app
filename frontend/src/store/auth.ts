@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import type { UserResponse } from '../types';
-import { getAccessToken, loadTokens, refreshAccessToken, setTokens } from '../api/client';
+import { ApiError, getAccessToken, loadTokens, refreshAccessToken, setTokens } from '../api/client';
 import { logout as apiLogout, me } from '../api/auth';
+import { memberGateEpoch } from './memberGate';
 import { setSentryUser } from '../lib/sentry';
 
 interface AuthState {
@@ -48,13 +49,18 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   refresh: async () => {
+    const epoch = memberGateEpoch();
     try {
       const user = await me();
+      if (epoch !== memberGateEpoch()) return;
       setSentryUser(user.id);
       set({ user });
-    } catch {
-      setSentryUser(null);
-      set({ user: null });
+    } catch (error) {
+      if (epoch !== memberGateEpoch()) return;
+      if (error instanceof ApiError && error.status === 401) {
+        setSentryUser(null);
+        set({ user: null });
+      }
     }
   },
 

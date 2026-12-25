@@ -134,8 +134,9 @@ export function listExperiences(params: ListExperiencesParams = {}) {
   );
 }
 
+export type SafetyExperience = Pick<Experience, 'id' | 'title' | 'category' | 'city' | 'startsAt' | 'status'> & { isActive: boolean };
 export function getMyExperiences(role: 'hosted' | 'joined') {
-  return apiFetch<{ experiences: Experience[] }>(`/experiences/mine?role=${role}`);
+  return apiFetch<{ experiences: Experience[]; safetyOnly?: false } | { experiences: SafetyExperience[]; safetyOnly: true }>(`/experiences/mine?role=${role}`);
 }
 
 export function getExperience(id: string) {

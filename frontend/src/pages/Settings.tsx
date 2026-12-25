@@ -63,7 +63,7 @@ export default function Settings() {
   const [appearOffline, setAppearOffline] = useState(user?.presence === 'offline');
 
   useEffect(() => {
-    Promise.all([
+    Promise.allSettled([
       getMyProfile(),
       getDiscoveryPreferences(),
       getNotificationPreferences(),
@@ -71,11 +71,12 @@ export default function Settings() {
       listSessions(),
     ])
       .then(([profileValue, discoveryValue, notificationValue, blockValue, sessionValue]) => {
-        setProfile(profileValue);
-        setDiscovery(discoveryValue);
-        setNotifications(notificationValue);
-        setBlocks(blockValue.blocks);
-        setSessions(sessionValue.sessions);
+        if (profileValue.status === 'fulfilled') setProfile(profileValue.value);
+        if (discoveryValue.status === 'fulfilled') setDiscovery(discoveryValue.value);
+        if (notificationValue.status === 'fulfilled') setNotifications(notificationValue.value);
+        if (blockValue.status === 'fulfilled') setBlocks(blockValue.value.blocks);
+        if (sessionValue.status === 'fulfilled') setSessions(sessionValue.value.sessions);
+        if ([profileValue, discoveryValue, notificationValue, blockValue, sessionValue].some((v) => v.status === 'rejected')) setError('Some account settings could not load. Safety and deletion actions remain available.');
       })
       .catch((value) => setError((value as Error).message))
       .finally(() => setLoading(false));
