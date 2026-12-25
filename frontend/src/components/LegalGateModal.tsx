@@ -17,6 +17,7 @@ interface LegalGateModalProps {
    * render an empty / success state instead of re-prompting.
    */
   missing: Array<'age' | 'tos' | 'privacy'>;
+  context?: 'member' | 'live';
   onComplete: () => void;
   onClose: () => void;
 }
@@ -36,7 +37,7 @@ interface LegalGateModalProps {
  * Each accept call is idempotent server-side (re-accepting the same
  * version just creates another TosAcceptance row, which is harmless).
  */
-export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalProps) {
+export function LegalGateModal({ missing, context = 'live', onComplete, onClose }: LegalGateModalProps) {
   const [tos, setTos] = useState<LegalDocument | null>(null);
   const [privacy, setPrivacy] = useState<LegalDocument | null>(null);
   const [loading, setLoading] = useState(true);
@@ -82,11 +83,17 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
   // Reset scroll-to-bottom checkboxes when the doc loads so the user
   // can't just tap-agree without actually reading.
   useEffect(() => {
-    if (tos) setTosScrolled(false);
-  }, [tos]);
+    if (tos) {
+      const el = tosScrollRef.current;
+      setTosScrolled(Boolean(el && el.scrollHeight <= el.clientHeight + 24));
+    }
+  }, [tos, loading]);
   useEffect(() => {
-    if (privacy) setPrivacyScrolled(false);
-  }, [privacy]);
+    if (privacy) {
+      const el = privacyScrollRef.current;
+      setPrivacyScrolled(Boolean(el && el.scrollHeight <= el.clientHeight + 24));
+    }
+  }, [privacy, loading]);
 
   function onScroll(ref: React.RefObject<HTMLDivElement>, setScrolled: (b: boolean) => void) {
     const el = ref.current;
@@ -99,8 +106,8 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
 
   function canSubmit(): boolean {
     if (needsAge && !ageChecked) return false;
-    if (needsTos && (!tosScrolled || !tosChecked)) return false;
-    if (needsPrivacy && (!privacyScrolled || !privacyChecked)) return false;
+    if (needsTos && (!tos || !tosScrolled || !tosChecked)) return false;
+    if (needsPrivacy && (!privacy || !privacyScrolled || !privacyChecked)) return false;
     return true;
   }
 
@@ -138,10 +145,10 @@ export function LegalGateModal({ missing, onComplete, onClose }: LegalGateModalP
         <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-300">
-              Before you go live
+              {context === 'member' ? 'Before you continue' : 'Before you go live'}
             </p>
             <p className="mt-1 text-sm text-white/70">
-              We need a few legal confirmations before you can broadcast.
+              {context === 'member' ? 'We need the current legal confirmations before you use member features.' : 'We need a few legal confirmations before you can broadcast.'}
             </p>
           </div>
           <button

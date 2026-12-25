@@ -1,3 +1,5 @@
+import { useMemberGate } from '../store/memberGate';
+import { checkMemberEligibility } from '../api/memberEligibility';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -110,7 +112,7 @@ export default function ProfileSetup() {
         setInterests(profile?.interests.map((item) => item.interest.slug) ?? (state.interestSlugs as string[] | undefined) ?? []);
         setPrompts(profile?.user?.prompts as Prompt[] ?? []);
         setPhotos(profile?.user?.photos.map((photo) => ({ id: photo.id, url: photo.url })) ?? []);
-        setStep(Math.max(0, Math.min(TOTAL_STEPS - 1, (saved.onboardingStep ?? 1) - 1)));
+        setStep(useMemberGate.getState().gate?.reason === 'adult_profile_required' ? 0 : Math.max(0, Math.min(TOTAL_STEPS - 1, (saved.onboardingStep ?? 1) - 1)));
       })
       .catch((value) => setError((value as Error).message))
       .finally(() => setLoading(false));
@@ -245,6 +247,7 @@ export default function ProfileSetup() {
       }
       await completeOnboarding();
       await refresh();
+      await checkMemberEligibility().catch(() => false);
       void track('onboarding_completed');
       void track('profile_completed');
       navigate('/discover', { replace: true });
@@ -293,7 +296,7 @@ export default function ProfileSetup() {
         {error && <p className="mb-3 text-xs text-red-700" role="alert">{error}</p>}
         <div className="pb-safe pb-4"><Button onClick={() => void next()} loading={submitting}>{step < TOTAL_STEPS - 1 ? 'Continue' : 'Finish and discover'}</Button></div>
       </main>
-      {legalMissing && <LegalGateModal missing={legalMissing} onClose={() => setLegalMissing(null)} onComplete={() => { setLegalMissing(null); void finish(); }} />}
+      {legalMissing && <LegalGateModal context="member" missing={legalMissing} onClose={() => setLegalMissing(null)} onComplete={() => { setLegalMissing(null); void finish(); }} />}
     </div>
   );
 }

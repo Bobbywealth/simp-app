@@ -38,6 +38,7 @@ const Notifications = lazy(() => import('./pages/Notifications'));
 const Licenses = lazy(() => import('./pages/Licenses'));
 const Admin = lazy(() => import('./pages/Admin'));
 const BlockedUsers = lazy(() => import('./pages/BlockedUsers'));
+const MemberSafety = lazy(() => import('./pages/MemberSafety'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 const Verification = lazy(() => import('./pages/Verification'));
 const PlanChat = lazy(() => import('./pages/PlanChat'));
@@ -173,13 +174,13 @@ export default function App() {
               <Route path="/forgot-password" element={<PageTransition routeKey="/forgot-password"><ForgotPassword /></PageTransition>} />
               <Route path="/reset-password" element={<PageTransition routeKey="/reset-password"><ResetPassword /></PageTransition>} />
               <Route path="/verify-email" element={<PageTransition routeKey="/verify-email"><VerifyEmail /></PageTransition>} />
-              <Route path="/verify-email-pending" element={<ProtectedRoute><VerifyEmailPending /></ProtectedRoute>} />
-              <Route path="/profile-setup" element={<ProtectedRoute><ProfileSetup /></ProtectedRoute>} />
+              <Route path="/verify-email-pending" element={<ProtectedRoute recoveryAllowed><VerifyEmailPending /></ProtectedRoute>} />
+              <Route path="/profile-setup" element={<ProtectedRoute recoveryAllowed><ProfileSetup /></ProtectedRoute>} />
 
               <Route path="/home" element={<ProtectedRoute requireOnboarding><Home /></ProtectedRoute>} />
               <Route path="/profile" element={<ProtectedRoute requireOnboarding><ProfileView /></ProtectedRoute>} />
-              <Route path="/profile/edit" element={<ProtectedRoute requireOnboarding><ProfileEdit /></ProtectedRoute>} />
-              <Route path="/settings" element={<ProtectedRoute requireOnboarding><Settings /></ProtectedRoute>} />
+              <Route path="/profile/edit" element={<ProtectedRoute recoveryAllowed><ProfileEdit /></ProtectedRoute>} />
+              <Route path="/settings" element={<ProtectedRoute recoveryAllowed allowUnverified><Settings /></ProtectedRoute>} />
               <Route path="/verify" element={<ProtectedRoute requireOnboarding><Verification /></ProtectedRoute>} />
               <Route path="/discover" element={<ProtectedRoute requireOnboarding><Discover /></ProtectedRoute>} />
               <Route path="/explore" element={<ProtectedRoute requireOnboarding><Explore /></ProtectedRoute>} />
@@ -192,12 +193,13 @@ export default function App() {
               <Route path="/notifications" element={<ProtectedRoute requireOnboarding><Notifications /></ProtectedRoute>} />
               <Route path="/experiences" element={<PageTransition routeKey="/experiences"><ProtectedRoute requireOnboarding><Experiences /></ProtectedRoute></PageTransition>} />
               <Route path="/experiences/new" element={<PageTransition routeKey="/experiences/new"><ProtectedRoute requireOnboarding><CreateExperience /></ProtectedRoute></PageTransition>} />
-              <Route path="/experiences/mine" element={<PageTransition routeKey="/experiences/mine"><ProtectedRoute requireOnboarding><MyExperiences /></ProtectedRoute></PageTransition>} />
+              <Route path="/experiences/mine" element={<PageTransition routeKey="/experiences/mine"><ProtectedRoute recoveryAllowed allowUnverified><MyExperiences /></ProtectedRoute></PageTransition>} />
               <Route path="/experiences/:id/chat" element={<PageTransition routeKey="/experiences/:id/chat"><ProtectedRoute requireOnboarding><PlanChat /></ProtectedRoute></PageTransition>} />
               <Route path="/experiences/:id" element={<PageTransition routeKey="/experiences/:id"><ProtectedRoute requireOnboarding><ExperienceDetail /></ProtectedRoute></PageTransition>} />
               <Route path="/licenses" element={<ProtectedRoute requireOnboarding><Licenses /></ProtectedRoute>} />
               <Route path="/admin/*" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}><Admin /></ProtectedRoute>} />
-              <Route path="/settings/blocked" element={<ProtectedRoute requireOnboarding><BlockedUsers /></ProtectedRoute>} />
+              <Route path="/safety" element={<ProtectedRoute recoveryAllowed allowUnverified><MemberSafety /></ProtectedRoute>} />
+              <Route path="/settings/blocked" element={<ProtectedRoute recoveryAllowed allowUnverified><BlockedUsers /></ProtectedRoute>} />
               <Route path="*" element={<ProtectedRoute><NotFound /></ProtectedRoute>} />
             </Routes>
             </AppShell>

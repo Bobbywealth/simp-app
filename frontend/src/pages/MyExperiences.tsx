@@ -1,7 +1,9 @@
+import { useMemberGate } from '../store/memberGate';
+import { useAuth } from '../store/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { getMyExperiences, type Experience } from '../api/experiences';
+import { getMyExperiences, cancelExperience, cancelMyRequest, type Experience, type SafetyExperience } from '../api/experiences';
 import { getRealtimeSocket } from '../lib/realtime';
 import {
   EXPERIENCE_CATEGORY_LABELS,
@@ -17,8 +19,13 @@ type Tab = 'hosted' | 'joined';
 export default function MyExperiences() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('hosted');
+  const [safetyExperiences, setSafetyExperiences] = useState<SafetyExperience[]>([]);
   const [experiences, setExperiences] = useState<Experience[]>([]);
   const [loading, setLoading] = useState(true);
+  const gate = useMemberGate((s) => s.gate);
+  const accountId = useAuth((s) => s.user?.id);
+  const [safetyOnly, setSafetyOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
 
@@ -29,21 +36,27 @@ export default function MyExperiences() {
     try {
       const res = await getMyExperiences(role);
       if (requestId !== requestIdRef.current) return;
-      setExperiences(res.experiences);
+      if (useAuth.getState().user?.id !== accountId) return;
+      setSafetyOnly(res.safetyOnly === true);
+      if (res.safetyOnly) { setSafetyExperiences(res.experiences); setExperiences([]); }
+      else { setExperiences(res.experiences); setSafetyExperiences([]); }
     } catch {
       if (requestId !== requestIdRef.current) return;
       if (!silent) setError('Could not load your experiences. Try again.');
     } finally {
       if (requestId === requestIdRef.current && !silent) setLoading(false);
     }
-  }, []);
+  }, [accountId]);
 
   useEffect(() => {
+    setExperiences([]); setSafetyExperiences([]);
     void load(tab);
-  }, [tab, load]);
+    return () => { requestIdRef.current++; };
+  }, [tab, load, gate]);
 
   // Silent refresh when experience state changes elsewhere.
   useEffect(() => {
+    if (gate || safetyOnly) return;
     const socket = getRealtimeSocket();
     const onChange = () => void load(tab, true);
     socket.on('experience:request', onChange);
@@ -60,7 +73,18 @@ export default function MyExperiences() {
       socket.off('experience:removed', onChange);
       socket.off('experience:guest-left', onChange);
     };
-  }, [tab, load]);
+  }, [tab, load, gate, safetyOnly]);
+
+  async function safeExit(exp: SafetyExperience) {
+    if (busy || !window.confirm(tab === 'hosted' ? 'Cancel this experience?' : 'Withdraw from this experience?')) return;
+    setBusy(true); setError(null);
+    try {
+      if (tab === 'hosted') await cancelExperience(exp.id);
+      else await cancelMyRequest(exp.id);
+      if (useAuth.getState().user?.id === accountId) await load(tab);
+    } catch { setError('Could not confirm the change. Retry after reconnecting.'); }
+    finally { setBusy(false); }
+  }
 
   return (
     <div className="relative min-h-screen bg-ink-950 text-white">
@@ -94,6 +118,10 @@ export default function MyExperiences() {
           ))}
         </div>
 
+        {(safetyOnly || gate) && <p className="mb-4 text-sm text-white/70">Safety access only. You may cancel or withdraw from existing plans while account requirements are pending.</p>}
+        {!loading && !error && safetyOnly && safetyExperiences.map((exp) => <section key={exp.id} className="mb-3 rounded-2xl border border-white/10 p-4"><h2 className="font-semibold">{exp.title}</h2><p className="text-sm text-white/70">{formatExperienceDate(exp.startsAt)} · {experienceStatusLabel(exp.status)}</p><button type="button" disabled={busy || !exp.isActive} className="btn-gold-outline mt-3 min-h-11 w-full" onClick={() => void safeExit(exp)}>{tab === 'hosted' ? 'Cancel experience' : 'Withdraw from experience'}</button></section>)}
+        {!loading && !error && safetyOnly && safetyExperiences.length === 0 && <p>No existing plans need safety action.</p>}
+        {!loading && !error && gate && !safetyOnly && <p>Safety plan access is currently unavailable.</p>}
         {loading && (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
@@ -120,7 +148,7 @@ export default function MyExperiences() {
           </div>
         )}
 
-        {!loading && !error && experiences.length === 0 && (
+        {!loading && !error && !safetyOnly && !gate && experiences.length === 0 && (
           <div className="mt-12 flex flex-col items-center gap-4 text-center">
             <SimpLogo size={48} variant="emblem" />
             <h3 className="display-heading text-xl font-light">
@@ -140,7 +168,7 @@ export default function MyExperiences() {
           </div>
         )}
 
-        {!loading && !error && experiences.length > 0 && (
+        {!loading && !error && !safetyOnly && !gate && experiences.length > 0 && (
           <div className="space-y-3">
             {experiences.map((exp, i) => (
               <motion.button

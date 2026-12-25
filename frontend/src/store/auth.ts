@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { UserResponse } from '../types';
-import { getAccessToken, loadTokens, refreshAccessToken, setTokens } from '../api/client';
+import { ApiError, getAccessToken, loadTokens, refreshAccessToken, setTokens } from '../api/client';
 import { logout as apiLogout, me } from '../api/auth';
 import { setSentryUser } from '../lib/sentry';
 
@@ -52,9 +52,11 @@ export const useAuth = create<AuthState>((set, get) => ({
       const user = await me();
       setSentryUser(user.id);
       set({ user });
-    } catch {
-      setSentryUser(null);
-      set({ user: null });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setSentryUser(null);
+        set({ user: null });
+      }
     }
   },
 

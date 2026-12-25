@@ -1,3 +1,4 @@
+import { bindMemberGate, memberGateEpoch, parseMemberGate, recordMemberGate } from '../store/memberGate';
 import {
   getDeviceContext,
   hydrateRefreshTokenNative,
@@ -18,10 +19,12 @@ export class ApiError extends Error {
   fieldErrors: Record<string, string[]> = {};
   details?: Record<string, unknown>;
   requestId?: string;
+  missing?: unknown;
 }
 
 export async function setTokens(access: string | null, refresh?: string | null) {
   accessToken = access;
+  bindMemberGate(access);
   if (refresh !== undefined) refreshToken = refresh;
   // Remove legacy persistent web tokens. Web refresh is now an HttpOnly cookie.
   localStorage.removeItem('simp_access');
@@ -34,6 +37,7 @@ export async function setTokens(access: string | null, refresh?: string | null) 
 export async function loadTokens() {
   // One-time migration for sessions created by versions that used localStorage.
   accessToken = localStorage.getItem('simp_access') ?? sessionStorage.getItem('simp_access');
+  bindMemberGate(accessToken);
   const legacyRefresh = localStorage.getItem('simp_refresh');
   refreshToken = isNative() ? await hydrateRefreshTokenNative() : legacyRefresh;
   localStorage.removeItem('simp_access');
@@ -71,6 +75,7 @@ async function fetchWithTimeout(url: string, init: RequestInit) {
 
 export async function refreshAccessToken(): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
+  const epoch = memberGateEpoch();
   refreshInFlight = (async () => {
     try {
       const device = await getDeviceContext();
@@ -82,11 +87,13 @@ export async function refreshAccessToken(): Promise<boolean> {
           device,
         }),
       });
+      if (epoch !== memberGateEpoch()) return false;
       if (!response.ok) {
         await setTokens(null, null);
         return false;
       }
       const data = (await response.json()) as { accessToken: string; refreshToken?: string };
+      if (epoch !== memberGateEpoch()) return false;
       await setTokens(data.accessToken, data.refreshToken ?? refreshToken);
       return true;
     } catch {
@@ -109,13 +116,19 @@ export async function apiFetch<T>(
   }
   if (auth && accessToken) finalHeaders.set('Authorization', `Bearer ${accessToken}`);
 
+  const epoch = memberGateEpoch();
   let response = await fetchWithTimeout(`${BASE_URL}${path}`, { ...rest, headers: finalHeaders });
-  if (response.status === 401 && auth && (await refreshAccessToken())) {
+  if (response.status === 401 && auth && epoch === memberGateEpoch() && (await refreshAccessToken()) && epoch === memberGateEpoch()) {
     finalHeaders.set('Authorization', `Bearer ${accessToken}`);
     response = await fetchWithTimeout(`${BASE_URL}${path}`, { ...rest, headers: finalHeaders });
   }
 
-  if (!response.ok) throw await toError(response);
+  if (!response.ok) {
+    const error = await toError(response);
+    const gate = parseMemberGate(error.code, error.status, error.missing ?? error.details?.missing);
+    if (auth && finalHeaders.has('Authorization') && gate) recordMemberGate(gate, epoch);
+    throw error;
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -127,6 +140,7 @@ async function toError(response: Response) {
     fieldErrors?: Record<string, string[]>;
     details?: Record<string, unknown>;
     requestId?: string;
+    missing?: unknown;
   } = {};
   try {
     body = await response.json();
@@ -140,6 +154,7 @@ async function toError(response: Response) {
   error.fieldErrors = body.fieldErrors ?? {};
   error.details = body.details;
   error.requestId = body.requestId;
+  error.missing = body.missing;
   return error;
 }
 

@@ -1,8 +1,10 @@
+import { useMemberGate, recordMemberGate, parseMemberGate } from '../store/memberGate';
 import { io, type Socket } from 'socket.io-client';
 import { API_BASE_URL, getAccessToken, refreshAccessToken } from '../api/client';
 
 let socket: Socket | null = null;
 let tokenListenerInstalled = false;
+let gateListenerInstalled = false;
 
 export function isTokenExpired(token: string): boolean {
   try {
@@ -30,13 +32,19 @@ export function getRealtimeSocket(): Socket {
       if (socket) socket.auth = { token: getAccessToken() };
     });
     socket.on('connect_error', (err) => {
+      const gate = parseMemberGate(err.message);
+      if (gate) { recordMemberGate(gate); socket?.disconnect(); return; }
       const current = getAccessToken();
       if (current && isTokenExpired(current)) void refreshAccessToken();
       else console.error('[realtime] connect_error:', err.message);
     });
+    socket.on('member:eligibility-required', (payload: { error?: unknown }) => {
+      const gate = parseMemberGate(payload?.error);
+      if (gate) { recordMemberGate(gate); socket?.disconnect(); }
+    });
   }
   socket.auth = { token };
-  if (!socket.connected) socket.connect();
+  if (token && !useMemberGate.getState().gate && !socket.connected) socket.connect();
 
   if (!tokenListenerInstalled) {
     tokenListenerInstalled = true;
@@ -44,12 +52,16 @@ export function getRealtimeSocket(): Socket {
       if (!socket) return;
       const previous = (socket.auth as { token?: string | null }).token;
       socket.auth = { token: event.detail.accessToken };
-      if (!event.detail.accessToken) socket.disconnect();
+      if (!event.detail.accessToken || useMemberGate.getState().gate) socket.disconnect();
       else if (previous !== event.detail.accessToken || !socket.connected) {
         socket.disconnect();
         socket.connect();
       }
     }) as EventListener);
+  }
+  if (!gateListenerInstalled) {
+    gateListenerInstalled = true;
+    useMemberGate.subscribe((state) => { if (state.gate) socket?.disconnect(); });
   }
   return socket;
 }
