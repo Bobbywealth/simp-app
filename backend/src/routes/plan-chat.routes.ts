@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
@@ -43,7 +44,7 @@ async function senderCards(ids: string[]) {
     select: {
       id: true,
       profile: { select: { displayName: true } },
-      photos: { orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+      photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' }, take: 1, select: { url: true } },
     },
   });
   return new Map(users.map((u) => [u.id, { displayName: u.profile?.displayName ?? null, photoUrl: u.photos[0]?.url ?? null }]));

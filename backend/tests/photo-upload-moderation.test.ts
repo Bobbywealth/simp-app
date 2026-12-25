@@ -5,7 +5,7 @@ import { AppError } from '../src/utils/errors.js';
 
 const { prismaMock, moderateImage, deleteStoredPhoto, enqueueAssetDeletion } = vi.hoisted(() => {
   const prismaMock: any = {
-    photo: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+    photo: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   };
   prismaMock.$transaction.mockImplementation(async (fn: any) =>
@@ -47,14 +47,14 @@ app.use((err: any, _req: any, res: any, _next: any) =>
 
 const flush = () => new Promise((r) => setTimeout(r, 20));
 const upload = () => request(app).post('/photos/upload').attach('photo', Buffer.from('fake-image'), 'x.jpg');
-const statusUpdates = () => prismaMock.photo.update.mock.calls.map((c: any[]) => c[0].data.status);
+const statusUpdates = () => prismaMock.photo.updateMany.mock.calls.map((c: any[]) => c[0].data.status);
 
 beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.$transaction.mockImplementation(async (fn: any) => fn({ $executeRaw: vi.fn(), photo: prismaMock.photo }));
   prismaMock.photo.findMany.mockResolvedValue([]);
   prismaMock.photo.create.mockResolvedValue({ id: 'photo-1', url: 'https://cdn.test/p.jpg', position: 0, width: 10, height: 10 });
-  prismaMock.photo.update.mockResolvedValue({});
+  prismaMock.photo.updateMany.mockResolvedValue({ count: 1 });
   deleteStoredPhoto.mockResolvedValue(true);
 });
 
@@ -73,6 +73,16 @@ describe('POST /photos/upload moderation outcome', () => {
     await flush();
     expect(statusUpdates()).toEqual(['REJECTED']);
     expect(deleteStoredPhoto).toHaveBeenCalled();
+  });
+
+  it('does not delete a photo after a moderator already decided its status', async () => {
+    prismaMock.photo.updateMany.mockResolvedValue({ count: 0 });
+    moderateImage.mockResolvedValue({ flagged: true, screened: true, categories: [], scores: {} });
+    await upload();
+    await flush();
+    expect(prismaMock.photo.updateMany).toHaveBeenCalledWith({ where: { id: 'photo-1', status: 'PENDING' }, data: { status: 'REJECTED' } });
+    expect(deleteStoredPhoto).not.toHaveBeenCalled();
+    expect(enqueueAssetDeletion).not.toHaveBeenCalled();
   });
 
   it('does NOT silently approve a photo nobody screened - it stays PENDING for the admin queue', async () => {

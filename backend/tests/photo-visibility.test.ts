@@ -1,17 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-
-const { envState } = vi.hoisted(() => ({ envState: { PHOTO_REQUIRE_APPROVAL: false } }));
-vi.mock('../src/config/env.js', () => ({ env: envState }));
-const { publicPhotoWhere } = await import('../src/services/photo-visibility.js');
+import { describe, expect, it } from 'vitest';
+import { publicPhotoWhere } from '../src/services/photo-visibility.js';
 
 describe('publicPhotoWhere', () => {
-  it('always hides rejected photos', () => {
-    envState.PHOTO_REQUIRE_APPROVAL = false;
-    expect(publicPhotoWhere()).toEqual({ status: { not: 'REJECTED' } });
-  });
-
-  it('shows only approved photos when approval is required', () => {
-    envState.PHOTO_REQUIRE_APPROVAL = true;
-    expect(publicPhotoWhere()).toEqual({ status: 'APPROVED' });
+  it('always excludes unapproved photos and private delivery types', () => {
+    expect(publicPhotoWhere()).toEqual({ status: 'APPROVED', NOT: { OR: [
+      { url: { contains: '/image/private/' } },
+      { url: { contains: '/image/authenticated/' } },
+    ] } });
   });
 });

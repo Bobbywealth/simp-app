@@ -90,12 +90,13 @@ photosRouter.post(
       if (storedPhoto?.buffer) {
         void moderateImage(storedPhoto.buffer).then(async (result) => {
           if (result.flagged) {
-            await prisma.photo.update({ where: { id: photo.id }, data: { status: 'REJECTED' } }).catch(() => {});
+            const updated = await prisma.photo.updateMany({ where: { id: photo.id, status: 'PENDING' }, data: { status: 'REJECTED' } });
+            if (updated.count !== 1) return;
             await deleteStoredPhoto(storedPhoto).catch(() => {});
             await enqueueAssetDeletion(storedPhoto).catch(() => {});
             logger.info({ event: 'photo_auto_rejected', photoId: photo.id, categories: result.categories });
           } else if (result.screened) {
-            await prisma.photo.update({ where: { id: photo.id }, data: { status: 'APPROVED' } }).catch(() => {});
+            await prisma.photo.updateMany({ where: { id: photo.id, status: 'PENDING' }, data: { status: 'APPROVED' } });
           } else {
             // Nobody screened this photo: leave it PENDING for the admin photo queue
             // instead of silently approving it.
