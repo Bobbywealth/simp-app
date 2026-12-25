@@ -34,6 +34,8 @@ export default function Live() {
   const [streamTitle, setStreamTitle] = useState('');
   const [streamCategory, setStreamCategory] = useState('casual');
   const [submitting, setSubmitting] = useState(false);
+  const [recoveryStreamId, setRecoveryStreamId] = useState<string | null>(null);
+  const [cleanupPending, setCleanupPending] = useState(false);
   // When the backend returns 451 legal_compliance_required from startStream,
   // we open the gate modal with this list. Once the user completes the
   // gate, we retry startStream automatically.
@@ -87,11 +89,13 @@ export default function Live() {
     if (streamTitle.trim().length < 2) return;
     setSubmitting(true);
     setError(null);
+    setRecoveryStreamId(null);
+    setCleanupPending(false);
     try {
       const res = await startStream(streamTitle.trim(), forceReplace);
       navigate(`/live/${res.streamId}`);
     } catch (e) {
-      const err = e as Error & { status?: number; code?: string; details?: { missing?: string[] } };
+      const err = e as Error & { status?: number; code?: string; details?: { missing?: string[]; streamId?: string } };
       // 451 = "Unavailable For Legal Reasons". Backend returns the list of
       // outstanding legal steps in `details.missing`; open the gate modal
       // and let the user complete them, then we retry automatically.
@@ -100,6 +104,8 @@ export default function Live() {
         setSubmitting(false);
         return;
       }
+      if (err.code === 'stream_already_live' && typeof err.details?.streamId === 'string') setRecoveryStreamId(err.details.streamId);
+      if (err.code === 'stream_cleanup_pending') setCleanupPending(true);
       setError(err.message);
       setSubmitting(false);
     }
@@ -107,20 +113,7 @@ export default function Live() {
 
   async function retryAfterLegal() {
     setLegalMissing(null);
-    setSubmitting(true);
-    setError(null);
-    try {
-      const res = await startStream(streamTitle.trim(), false);
-      navigate(`/live/${res.streamId}`);
-    } catch (e) {
-      const err = e as Error & { status?: number; code?: string; details?: { missing?: string[] } };
-      if (err.status === 451 && err.details?.missing) {
-        setLegalMissing(err.details.missing as Array<'age' | 'tos' | 'privacy'>);
-      } else {
-        setError(err.message);
-      }
-      setSubmitting(false);
-    }
+    await handleStartStream(false);
   }
 
   async function handleEndMyStream() {
@@ -361,12 +354,16 @@ export default function Live() {
           onClose={() => {
             setShowGoLive(false);
             setStreamTitle('');
+            setRecoveryStreamId(null);
+            setCleanupPending(false);
           }}
           submitting={submitting}
           error={error}
-          existingStream={myLiveStream}
+          existingStreamId={cleanupPending ? null : recoveryStreamId ?? myLiveStream?.id ?? null}
+          cleanupPending={cleanupPending}
           onResumeExisting={() => {
-            if (myLiveStream) navigate(`/live/${myLiveStream.id}`);
+            const id = recoveryStreamId ?? myLiveStream?.id;
+            if (id && !cleanupPending) navigate(`/live/${encodeURIComponent(id)}`);
           }}
         />
       )}
@@ -402,7 +399,8 @@ interface GoLiveModalProps {
   onClose: () => void;
   submitting: boolean;
   error: string | null;
-  existingStream: LiveStream | null;
+  existingStreamId: string | null;
+  cleanupPending: boolean;
   onResumeExisting: () => void;
 }
 
@@ -416,10 +414,11 @@ function GoLiveModal({
   onClose,
   submitting,
   error,
-  existingStream,
+  existingStreamId,
+  cleanupPending,
   onResumeExisting,
 }: GoLiveModalProps) {
-  const showRecovery = !!error && (!!existingStream || /already.?live/i.test(error));
+  const showRecovery = !!error && (Boolean(existingStreamId) || cleanupPending || /already.?live/i.test(error));
 
   return (
     <div
@@ -495,14 +494,14 @@ function GoLiveModal({
                 disabled={submitting || title.trim().length < 2}
                 className="w-full rounded-full border-2 border-red-500 bg-red-500 py-3 text-sm font-bold uppercase tracking-[0.2em] text-white transition hover:bg-red-600 disabled:opacity-30"
               >
-                {submitting ? 'Starting…' : 'End existing & start new'}
+                {submitting ? 'Starting…' : cleanupPending ? 'Retry cleanup & start' : 'End existing & start new'}
               </button>
-              {existingStream && (
+              {existingStreamId && !cleanupPending && (
                 <button
                   onClick={onResumeExisting}
                   className="w-full rounded-full border border-gold-400/40 bg-transparent py-3 text-xs font-semibold uppercase tracking-[0.2em] text-gold-300 transition hover:border-gold-300"
                 >
-                  Resume your live stream
+                  Resume your stream or preview
                 </button>
               )}
               <button
