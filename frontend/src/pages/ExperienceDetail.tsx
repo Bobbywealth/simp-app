@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -28,6 +28,7 @@ import { Button } from '../components/Button';
 import { PlanInvitation } from '../components/PlanInvitation';
 import { consumePlanInvitation } from '../lib/plan-invitation';
 import { useAuth } from '../store/auth';
+import { memberGateEpoch, useMemberGate } from '../store/memberGate';
 import { ApiError } from '../api/client';
 import { Textarea } from '../components/Input';
 import { SimpLogo } from '../components/SimpLogo';
@@ -36,7 +37,11 @@ import { getRealtimeSocket } from '../lib/realtime';
 export default function ExperienceDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const viewerId = useAuth((state) => state.user?.id);
+  const viewerEpoch = useMemberGate((state) => state.epoch);
+  const loadGeneration = useRef(0);
   const [detail, setDetail] = useState<ExperienceDetailType | null>(null);
+  const [detailScope, setDetailScope] = useState<{viewerId:string;epoch:number;id:string} | null>(null);
   const [requests, setRequests] = useState<ExperienceRequestItem[]>([]);
   const [requestsError, setRequestsError] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -51,34 +56,44 @@ export default function ExperienceDetail() {
   const [liveMessage, setLiveMessage] = useState('');
 
   const load = useCallback(async (silent = false) => {
-    if (!id) return;
+    if (!id || !viewerId) return;
+    const generation = ++loadGeneration.current;
+    const epoch = viewerEpoch;
+    const current = () => loadGeneration.current === generation &&
+      useAuth.getState().user?.id === viewerId && memberGateEpoch() === epoch;
     if (!silent) setLoading(true);
     setError(null);
     setRequestsError(false);
-    const accountId = useAuth.getState().user?.id;
     try {
       const res = await getExperience(id);
-      if (accountId && useAuth.getState().user?.id === accountId && res.id === id) consumePlanInvitation('/experiences/' + id, accountId);
+      if (!current()) return;
+      if (res.id !== id) throw new Error('Mismatched plan response');
+      consumePlanInvitation('/experiences/' + id, viewerId);
+      setDetailScope({viewerId,epoch,id});
       setDetail(res);
-      if (res.isHost) {
+      if (res.isHost && res.host.id === viewerId) {
         try {
           const reqs = await getExperienceRequests(id);
-          setRequests(reqs.requests);
+          if (current()) setRequests(reqs.requests);
         } catch {
-          // Requests failing shouldn't block the detail view, but show it distinctly from "no requests".
-          setRequestsError(true);
+          if (current()) setRequestsError(true);
         }
-      }
+      } else setRequests([]);
     } catch (cause) {
-      if (accountId && useAuth.getState().user?.id === accountId && cause instanceof ApiError && cause.status === 404) consumePlanInvitation('/experiences/' + id, accountId);
-      if (!silent) setError('Could not load this experience. It may have been removed.');
+      if (!current()) return;
+      if (cause instanceof ApiError && cause.status === 404) consumePlanInvitation('/experiences/' + id, viewerId);
+      setError('Could not load this experience. It may have been removed.');
+      setDetailScope(null);
+      setDetail(null);
+      setRequests([]);
     } finally {
-      if (!silent) setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [id]);
+  }, [id, viewerId, viewerEpoch]);
 
   useEffect(() => {
     void load();
+    return () => { loadGeneration.current++; };
   }, [load]);
 
   // Live updates: silent refresh so the page doesn't flash the loading skeleton.
@@ -248,7 +263,7 @@ export default function ExperienceDetail() {
           </div>
         )}
 
-        {detail && !loading && (
+        {detail && !loading && detailScope?.viewerId === viewerId && detailScope?.epoch === viewerEpoch && detailScope?.id === id && (
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
             <div className="simp-dark relative aspect-[16/10] overflow-hidden rounded-2xl border border-white/10">
               {detail.imageUrl ? (
@@ -367,7 +382,7 @@ export default function ExperienceDetail() {
               </p>
             )}
 
-            {detail.isHost && detail.id === id && <PlanInvitation key={detail.id} plan={detail} />}
+            {detail.isHost && detail.id === id && detail.host.id === viewerId && <PlanInvitation key={detail.id} plan={detail} />}
             {detail.isHost ? (
               <HostControls
                 detail={detail}

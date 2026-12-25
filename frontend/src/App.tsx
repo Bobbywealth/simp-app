@@ -1,10 +1,11 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'framer-motion';
 import { useAuth } from './store/auth';
 import { memberGateEpoch } from './store/memberGate';
 import { ensurePushTokenRegistered, getDeviceContext, isNative } from './capacitor';
 import { canonicalPlanPathFromUrl, invitedPlanPath } from './lib/plan-invitation';
+import { useInitialPlanLaunch } from './hooks/useInitialPlanLaunch';
 import { registerPushToken } from './api/notifications';
 import { AppShell } from './components/AppShell';
 import { InstallPrompt } from './components/InstallPrompt';
@@ -51,7 +52,8 @@ const ExperienceDetail = lazy(() => import('./pages/ExperienceDetail'));
 export default function App() {
   const { initialize, ready, user } = useAuth();
   const navigate = useNavigate();
-  const initialPlanLinkHandled = useRef(false);
+  const location = useLocation();
+  const { pending: nativeLaunchPending, finish: finishNativeLaunch } = useInitialPlanLaunch(isNative() && location.pathname === '/', location.key, navigate);
   const reduceMotion = useReducedMotion();
   // Auto-fire page_viewed + app_backgrounded/foregrounded for funnel analytics.
   // No-ops gracefully if the user is offline (apiFetch swallows errors).
@@ -86,6 +88,7 @@ export default function App() {
           onRoute: (route) => {
             if (!current()) return;
             try {
+              finishNativeLaunch();
               navigate(route);
             } catch {
               // Fallback to web history if React Router is mid-navigation.
@@ -99,7 +102,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [ready, user, navigate]);
+  }, [ready, user, navigate, finishNativeLaunch]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -112,7 +115,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
     const handler = (event: Event) => {
       const value = (event as CustomEvent<{ url?: string }>).detail?.url;
       if (!value) return;
@@ -122,11 +124,12 @@ export default function App() {
         if (parsed.protocol === 'simp:') route = `/${parsed.host}${parsed.pathname}`;
         if (invitedPlanPath(route) && parsed.protocol !== 'simp:') {
           const invite = canonicalPlanPathFromUrl(value);
-          if (invite) { initialPlanLinkHandled.current = true; navigate(invite); }
+          if (invite) { finishNativeLaunch(); navigate(invite); }
           return;
         }
         const allowed = ['/matches/', '/messages/', '/live/', '/experiences/', '/verify-email', '/reset-password'];
         if (allowed.some((prefix) => route.startsWith(prefix))) {
+          finishNativeLaunch();
           navigate(`${route}${parsed.search}`);
         }
       } catch {
@@ -134,29 +137,19 @@ export default function App() {
       }
     };
     window.addEventListener('simp:deeplink', handler);
-    // The OS may have launched the process before appUrlOpen had a listener.
-    // Retrieve only the canonical plan invite, once, without accepting arbitrary links.
-    if (isNative() && !initialPlanLinkHandled.current) {
-      void import('@capacitor/app').then(({ App }) => App.getLaunchUrl()).then((launch) => {
-        if (cancelled || initialPlanLinkHandled.current) return;
-        initialPlanLinkHandled.current = true;
-        const invite = canonicalPlanPathFromUrl(launch?.url);
-        if (invite) navigate(invite);
-      }).catch(() => { /* Web routing remains available. */ });
-    }
-    return () => { cancelled = true; window.removeEventListener('simp:deeplink', handler); };
-  }, [navigate]);
+    return () => window.removeEventListener('simp:deeplink', handler);
+  }, [navigate, finishNativeLaunch]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const route = event.data?.route;
-      if (event.data?.type === 'simp:navigate' && typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') && !route.includes('\\')) navigate(route);
+      if (event.data?.type === 'simp:navigate' && typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') && !route.includes('\\')) { finishNativeLaunch(); navigate(route); }
     };
     navigator.serviceWorker?.addEventListener('message', onMessage);
     return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [navigate]);
+  }, [navigate, finishNativeLaunch]);
 
-  if (!ready) return <LoadingScreen />;
+  if (!ready || nativeLaunchPending) return <LoadingScreen />;
 
   return (
     <AppErrorBoundary>
