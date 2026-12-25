@@ -7,14 +7,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../config/db.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { requireAuth, requireRole, invalidateUserAuthCache } from '../middleware/auth.js';
 import { AppError } from '../utils/errors.js';
+import { strongPasswordSchema } from '../validation/auth.js';
 
 export const demoRouter = Router();
 
 const seedSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.literal('review@sim-p.app')),
-  password: z.string().min(10),
+  password: strongPasswordSchema,
   displayName: z.string().min(2).max(40),
   birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((date) => {
     const parsed = new Date(date);
@@ -67,6 +68,14 @@ demoRouter.post('/demo/seed', (req, res, next) => {
         notificationPreference: { create: {} },
         discoveryPreference: { create: {} },
       },
+    });
+
+    // Revoke every existing refresh token, including recently rotated tokens
+    // that would otherwise be accepted by the auth refresh grace period.
+    const revokedAt = new Date();
+    await tx.refreshToken.updateMany({
+      where: { userId: user.id },
+      data: { revokedAt, reuseDetectedAt: revokedAt, replacedById: null },
     });
 
     // Profile.
@@ -137,6 +146,8 @@ demoRouter.post('/demo/seed', (req, res, next) => {
       return user;
     }, { isolationLevel: 'Serializable' });
 
+    // Existing signed access JWTs remain valid until their configured expiry.
+    invalidateUserAuthCache(user.id);
     res.json({
       ok: true,
       userId: user.id,
