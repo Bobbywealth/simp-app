@@ -1,4 +1,5 @@
 import { useMemberGate } from '../store/memberGate';
+import { pendingPlanDestination } from '../lib/plan-invitation';
 import { checkMemberEligibility } from '../api/memberEligibility';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -250,7 +251,7 @@ export default function ProfileSetup() {
       await checkMemberEligibility().catch(() => false);
       void track('onboarding_completed');
       void track('profile_completed');
-      navigate('/experiences', { replace: true });
+      if (useAuth.getState().user?.id === user?.id) navigate(pendingPlanDestination(user?.id) ?? '/experiences', { replace: true });
     } catch (value) {
       setError((value as Error).message);
     } finally {

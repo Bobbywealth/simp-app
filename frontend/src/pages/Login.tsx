@@ -10,6 +10,7 @@ import AppleSignInButton, {
 } from "../components/AppleSignInButton";
 import { appleSignIn, login, me } from "../api/auth";
 import { loginDestination } from '../lib/login-destination';
+import { pendingPlanDestination } from '../lib/plan-invitation';
 import { useAuth } from "../store/auth";
 
 type FormValues = { email: string; password: string };
@@ -46,7 +47,7 @@ export default function Login() {
       await login(data);
       const meData = await me();
       setUser(meData);
-      navigate(loginDestination((location.state as { from?: string } | null)?.from, Boolean(meData.profile && meData.onboardingCompletedAt), meData.emailVerified), { replace: true });
+      navigate(loginDestination(pendingPlanDestination(meData.id) ?? (location.state as { from?: string } | null)?.from, Boolean(meData.profile && meData.onboardingCompletedAt), meData.emailVerified), { replace: true });
     } catch (e) {
       setError((e as Error).message || "Log in failed");
     } finally {
@@ -67,7 +68,7 @@ export default function Login() {
       });
       const meData = await me();
       setUser(meData);
-      navigate(loginDestination((location.state as { from?: string } | null)?.from, Boolean(!result.isNewUser && meData.profile && meData.onboardingCompletedAt), meData.emailVerified), { replace: true });
+      navigate(loginDestination(pendingPlanDestination(meData.id) ?? (location.state as { from?: string } | null)?.from, Boolean(!result.isNewUser && meData.profile && meData.onboardingCompletedAt), meData.emailVerified), { replace: true });
     } catch (e) {
       setError((e as Error).message || "Apple sign-in failed");
     } finally {
