@@ -95,3 +95,46 @@ it('bounded reconciliation expires abandoned previews and verifies legacy pendin
     expect(f.start).toHaveBeenCalledExactlyOnceWith('legacy-room');
   } finally { stopWorker(); }
 });
+
+it('never ends a published legacy-client stream on a provider timeout or outage', async () => {
+  vi.useFakeTimers();
+  const active={id:'live-fixture',broadcasterId:'host-fixture',recordingEgressId:null,mediaMissingSince:new Date(Date.now()-60000)};
+  f.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([active]);
+  f.inspect.mockResolvedValue('unknown');
+  const stop=startPendingBroadcastReconciliation();
+  try {
+    await vi.advanceTimersByTimeAsync(15001);
+    expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{lastPublicationCheckAt:expect.any(Date)}}));
+    expect(f.remove).not.toHaveBeenCalled();
+  } finally {stop();}
+});
+
+it('requires a second confirmed missing-provider result after grace before closing the room', async () => {
+  vi.useFakeTimers();
+  const active={id:'live-fixture',broadcasterId:'host-fixture',recordingEgressId:null,mediaMissingSince:null};
+  f.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([active]);
+  f.inspect.mockResolvedValue('missing');
+  const stop=startPendingBroadcastReconciliation();
+  try {
+    await vi.advanceTimersByTimeAsync(15001);
+    expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({mediaMissingSince:expect.any(Date)})}));
+    expect(f.remove).not.toHaveBeenCalled();
+    f.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{...active,mediaMissingSince:new Date(Date.now()-40000)}]);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(f.remove).toHaveBeenCalledExactlyOnceWith('live-fixture');
+    expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({status:'LIVE',mediaMissingSince:expect.any(Date)}),data:expect.objectContaining({status:'ENDED'})}));
+  } finally {stop();}
+});
+
+it('keeps durable cleanup marker on expired pending room when provider closure fails', async () => {
+  vi.useFakeTimers();
+  const expired={id:'old-preview',recordingEgressId:null};
+  f.findMany.mockResolvedValueOnce([expired]).mockResolvedValueOnce([expired]).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+  f.remove.mockRejectedValue(new Error('synthetic provider outage'));
+  const stop=startPendingBroadcastReconciliation();
+  try {
+    await vi.advanceTimersByTimeAsync(15001);
+    expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({status:'ENDED',providerCleanupPending:true})}));
+    expect(f.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({data:{providerCleanupPending:false}}));
+  } finally {stop();}
+});
