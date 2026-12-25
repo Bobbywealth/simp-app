@@ -1,112 +1,23 @@
-// Seed the App Store demo account `review@sim-p.app`. Idempotent.
-//
-// We can't use Prisma directly on Bobby's 16 GB Mac (the engine library
-// fails to load due to system policy), so this script talks to Postgres
-// over the plain pg client. Run via: `npm run seed:demo-account`.
-
-import { Client } from 'pg';
-
-const SMOKE_DATABASE_URL = process.env.SMOKE_DATABASE_URL ?? process.env.DATABASE_URL;
-
-if (!SMOKE_DATABASE_URL) {
-  throw new Error(
-    'SMOKE_DATABASE_URL (or DATABASE_URL) must be set. ' +
-    'Get the current connection string from the Render dashboard for simp-db-new ' +
-    '(Dashboard → simp-db-new → Info → Internal Database URL).'
-  );
+// Explicit, authenticated reviewer setup. Supply secrets securely as env vars.
+const base = process.env.SMOKE_BASE_URL;
+const token = process.env.SIMP_ADMIN_ACCESS_TOKEN;
+const password = process.env.SIMP_DEMO_PASSWORD;
+if (!base || !token || !password || password.length < 10) {
+  console.error('Set SMOKE_BASE_URL, SIMP_ADMIN_ACCESS_TOKEN and SIMP_DEMO_PASSWORD (10+ characters).');
+  process.exit(1);
 }
-
-const DATABASE_URL = SMOKE_DATABASE_URL;
-
-const DEMO_EMAIL = 'review@sim-p.app';
-
 async function main() {
-  const client = new Client({ connectionString: DATABASE_URL });
-  await client.connect();
-
-  // 1. Make sure the user exists; create via HTTP /auth/signup so bcrypt
-  //    hash + onboarding defaults all line up. This script assumes the
-  //    signup step ran first (the bash wrapper does both).
-  const { rows: existing } = await client.query(
-    `SELECT id FROM "User" WHERE email = $1`,
-    [DEMO_EMAIL],
-  );
-  if (existing.length === 0) {
-    throw new Error(
-      `User ${DEMO_EMAIL} not found. Run the signup step in seed-demo-account.sh first.`,
-    );
+  const url = new URL('/demo/seed', base!);
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) {
+    throw new Error('Reviewer setup requires HTTPS.');
   }
-  const userId = existing[0].id as string;
-  console.log(`[user] ${userId}`);
-
-  // 2. Force-verify email + complete onboarding + age confirmation.
-  await client.query(
-    `UPDATE "User"
-       SET "emailVerified" = true,
-           "emailVerifiedAt" = NOW(),
-           "ageConfirmedAt" = NOW(),
-           "ageConfirmedIp"  = '127.0.0.1',
-           "onboardingStep" = 7,
-           "onboardingCompletedAt" = NOW(),
-           "onboardingState" = '{}'::jsonb
-     WHERE id = $1`,
-    [userId],
-  );
-  console.log('[user] force-verified + onboarding complete');
-
-  // 3. Upsert a complete, verified, blue-badged profile.
-  await client.query(
-    `INSERT INTO "Profile" (
-        "id", "userId", "displayName", "bio", "birthDate",
-        "gender", "lookingFor", "city", "occupation", "heightCm",
-        "isVerified", "verificationStatus", "profileCompletedAt",
-        "createdAt", "updatedAt"
-      ) VALUES (
-        'prm_demo_' || substr(md5(random()::text), 1, 24), $1,
-        'Apple Reviewer',
-        'Demo account for App Store reviewers. Complete, verified SIMP profile. Match with me, send me a message, browse my photos.',
-        DATE '1995-01-15',
-        'WOMAN'::"Gender", 'MEN'::"LookingFor",
-        'New York, NY', 'Product designer', 170,
-        true, 'APPROVED'::"VerificationStatus", NOW(),
-        NOW(), NOW()
-      )
-      ON CONFLICT ("userId") DO UPDATE
-      SET "isVerified" = EXCLUDED."isVerified",
-          "verificationStatus" = EXCLUDED."verificationStatus",
-          "profileCompletedAt" = EXCLUDED."profileCompletedAt",
-          "bio" = EXCLUDED."bio",
-          "city" = EXCLUDED."city",
-          "occupation" = EXCLUDED."occupation",
-          "heightCm" = EXCLUDED."heightCm"`,
-    [userId],
-  );
-  console.log('[profile] complete + verified + blue badge');
-
-  // 4. Add a couple of placeholder photos pointing at brand assets.
-  await client.query(`DELETE FROM "Photo" WHERE "userId" = $1`, [userId]);
-  await client.query(
-    `INSERT INTO "Photo"
-       ("id", "userId", "url", "position", "width", "height", "bytes", "mimeType", "createdAt", "updatedAt")
-     VALUES
-       ('pho_demo_' || substr(md5(random()::text), 1, 22), $1,
-        'https://mysimp.com/icons/icon-512.png', 0, 512, 512, 19638, 'image/png', NOW(), NOW()),
-       ('pho_demo_' || substr(md5(random()::text), 1, 22), $1,
-        'https://mysimp.com/screenshots/desktop-wide.png', 1, 1920, 1080, 561928, 'image/png', NOW(), NOW())`,
-    [userId],
-  );
-  console.log('[photos] 2');
-
-  console.log('\n✅ Demo account ready for App Store review');
-  console.log('   Email:    review@sim-p.app');
-  console.log('   Password: AppleReview2026!');
-  console.log('   Verified: yes (blue badge)');
-  console.log('   Tier:     SIMP is fully free — no premium tier');
-
-  await client.end();
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'review@sim-p.app', password, displayName: 'Apple Reviewer', birthDate: '1995-01-15', city: 'New York, NY', occupation: 'Product designer', heightCm: 170 }),
+  });
+  if (!response.ok) throw new Error(`Reviewer setup failed (HTTP ${response.status}).`);
+  console.log('Reviewer setup complete. Disable the demo seed flag and update App Store Connect privately.');
 }
-
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+main().catch(() => { console.error('Reviewer setup failed. Check the endpoint and authorization without logging tokens.'); process.exitCode = 1; });

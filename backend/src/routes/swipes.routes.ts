@@ -147,11 +147,11 @@ swipesRouter.post(
               const [mine, theirs] = await Promise.all([
                 tx.user.findUnique({
                   where: { id: swiperId },
-                  select: { profile: { select: { displayName: true } }, photos: { take: 1, orderBy: { position: 'asc' } } },
+                  select: { profile: { select: { displayName: true } }, photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } } },
                 }),
                 tx.user.findUnique({
                   where: { id: input.swipedId },
-                  select: { profile: { select: { displayName: true } }, photos: { take: 1, orderBy: { position: 'asc' } } },
+                  select: { profile: { select: { displayName: true } }, photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } } },
                 }),
               ]);
               const forMe = await createNotification(tx, {
@@ -258,7 +258,7 @@ swipesRouter.get('/swipes/received-notes', requireAuth, async (req: AuthedReques
           select: {
             id: true,
             profile: { select: { displayName: true } },
-            photos: { take: 1, orderBy: { position: 'asc' } },
+            photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } },
           },
         },
       },

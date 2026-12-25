@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, requireVerifiedEmail, type AuthedRequest } from '../middleware/auth.js';
 import { AppError } from '../utils/errors.js';
@@ -40,8 +41,8 @@ matchesRouter.get('/matches', requireAuth, async (req: AuthedRequest, res, next)
         userB: { status: 'ACTIVE' },
       },
       include: {
-        userA: { select: { id: true, profile: true, photos: { take: 1, orderBy: { position: 'asc' } } } },
-        userB: { select: { id: true, profile: true, photos: { take: 1, orderBy: { position: 'asc' } } } },
+        userA: { select: { id: true, profile: true, photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } } } },
+        userB: { select: { id: true, profile: true, photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } } } },
         conversation: {
           include: {
             messages: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' }, take: 1 },
@@ -134,7 +135,7 @@ matchesRouter.get('/matches/:id', requireAuth, async (req: AuthedRequest, res, n
         where: { id: otherUserId, status: 'ACTIVE' },
         include: {
           profile: true,
-          photos: { orderBy: { position: 'asc' } },
+          photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' } },
           prompts: { orderBy: { position: 'asc' } },
           interests: { include: { interest: true } },
         },

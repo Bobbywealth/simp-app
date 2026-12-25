@@ -430,6 +430,7 @@ async function main() {
           userId: user.id,
           url: portraitUrl(p.portraitGender, p.portraitIdxs[i]),
           position: i,
+          status: 'APPROVED',
         },
       });
     }

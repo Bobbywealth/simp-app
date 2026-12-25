@@ -841,7 +841,7 @@ experiencesRouter.post(
             select: {
               id: true,
               profile: { select: { displayName: true, birthDate: true } },
-              photos: { orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+              photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' }, take: 1, select: { url: true } },
             },
           },
         },
@@ -911,7 +911,7 @@ experiencesRouter.delete(
             select: {
               id: true,
               profile: { select: { displayName: true, birthDate: true } },
-              photos: { orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+              photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' }, take: 1, select: { url: true } },
             },
           },
         },

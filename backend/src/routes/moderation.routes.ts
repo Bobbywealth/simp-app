@@ -1,5 +1,6 @@
 import type { ReportCategory } from '@prisma/client';
 import { Router } from 'express';
+import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
@@ -89,7 +90,7 @@ moderationRouter.get('/blocks', requireAuth, async (req: AuthedRequest, res, nex
           select: {
             id: true,
             profile: { select: { displayName: true } },
-            photos: { take: 1, orderBy: { position: 'asc' } },
+            photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } },
           },
         },
       },
@@ -117,7 +118,7 @@ moderationRouter.get('/me/blocked', requireAuth, async (req: AuthedRequest, res,
           select: {
             id: true,
             profile: { select: { displayName: true } },
-            photos: { take: 1, orderBy: { position: 'asc' } },
+            photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } },
           },
         },
       },
