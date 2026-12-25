@@ -6,7 +6,7 @@ import {
   RoomEvent,
   Track,
 } from 'livekit-client';
-import { endStream, getLiveStream, getStreamChat, reportStream } from '../api/live';
+import { endStream, getLiveStream, getStreamChat, reportStream, publishLiveStream } from '../api/live';
 import type { LiveChatMessage, LiveStream as LiveStreamMeta } from '../api/live';
 import { useAuth } from '../store/auth';
 import { getRealtimeSocket } from '../lib/realtime';
@@ -258,9 +258,9 @@ export default function LiveStreamPage() {
     setConnectionState('connecting');
     setError(null);
     try {
-      const { token, url } = await requestLiveToken(streamId, isBroadcaster);
+      const { token, url, requiresPublicationConfirmation } = await requestLiveToken(streamId, isBroadcaster);
       if (generation !== joinGeneration.current) return;
-      await connectLiveKit(url, token, generation);
+      await connectLiveKit(url, token, generation, requiresPublicationConfirmation === true);
     } catch {
       if (generation !== joinGeneration.current) return;
       leaveRoom();
@@ -271,7 +271,7 @@ export default function LiveStreamPage() {
     }
   }
 
-  async function connectLiveKit(url: string, token: string, generation: number) {
+  async function connectLiveKit(url: string, token: string, generation: number, requiresPublicationConfirmation: boolean) {
     const room = new Room({
       adaptiveStream: true,
       dynacast: true,
@@ -320,6 +320,21 @@ export default function LiveStreamPage() {
         throw new Error('Microphone publication failed');
       }
       if (publication?.videoTrack && localVideoElRef.current) publication.videoTrack.attach(localVideoElRef.current);
+    }
+    if (isBroadcaster && streamId && requiresPublicationConfirmation) {
+      let confirmed = false;
+      for (let attempt = 0; attempt < 3 && active(); attempt++) {
+        try {
+          await publishLiveStream(streamId);
+          confirmed = true;
+          break;
+        } catch (error) {
+          if ((error as { code?: string }).code !== 'stream_media_not_ready' || attempt === 2) throw error;
+          await new Promise((resolve) => window.setTimeout(resolve, 500));
+        }
+      }
+      if (!active()) { await room.disconnect(); return; }
+      if (!confirmed) throw new Error('Media publication not confirmed');
     }
     setConnectionState('live');
     setCameraReady(true);

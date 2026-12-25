@@ -120,7 +120,7 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
     }
 
     if (input.status !== 'ACTIVE' && env.LIVEKIT_URL) {
-      const streams = await prisma.liveStream.findMany({ where: { broadcasterId: target.id, status: 'LIVE' }, select: { id: true, recordingEgressId: true } });
+      const streams = await prisma.liveStream.findMany({ where: { broadcasterId: target.id, status: { in: ['PENDING', 'LIVE'] } }, select: { id: true, recordingEgressId: true } });
       for (const stream of streams) { await deleteRoomForModeration(stream.id); await stopRecording(stream.id, stream.recordingEgressId); }
     }
     await prisma.$transaction(async (tx) => {
@@ -148,7 +148,7 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
             data: { isActive: false, deactivatedAt: new Date(), deactivatedById: req.userId! },
           }),
           tx.liveStream.updateMany({
-            where: { broadcasterId: target.id, status: 'LIVE' },
+            where: { broadcasterId: target.id, status: { in: ['PENDING', 'LIVE'] } },
             data: { status: 'ENDED', endedAt: new Date() },
           }),
         ]);
