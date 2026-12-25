@@ -637,7 +637,7 @@ const expectedPublicPhotoWhere = {
   ] },
 };
 function experiencesFixture(overrides = {}) {
-  const state = { created: [], listQuery: null, detailQuery: null, planUsersQuery: null, matchesCreated: [], seeAgain: [], planMessages: [] };
+  const state = { created: [], listQuery: null, detailQuery: null, planUsersQuery: null, matchesCreated: [], seeAgain: [], planMessages: [], notifications: [] };
   const host = {
     id: "host1",
     email: overrides.hostEmail ?? "host1@example.invalid",
@@ -658,6 +658,8 @@ function experiencesFixture(overrides = {}) {
     ...overrides.experience,
   };
   const prisma = {
+    $queryRaw:async()=>[], $executeRaw:async()=>0,
+    $transaction:async (fn)=>fn(prisma),
     tosVersion: testTosVersion,
     user: {
       findUnique: async ({ where }) => eligibleFixtureMember(where.id,
@@ -695,6 +697,7 @@ function experiencesFixture(overrides = {}) {
     conversation: {
       findUnique: async () => ({ id: "c1" }),
       create: async () => ({ id: "c1" }),
+      createMany: async () => ({count:1}),
     },
     experienceSeeAgain: {
       findMany: async () => overrides.mySeeAgain ?? [],
@@ -750,7 +753,8 @@ function experiencesFixture(overrides = {}) {
       "../config/db.js": { prisma },
       "../middleware/auth.js": auth,
       "../utils/errors.js": errors,
-      "../services/notification.service.js": { notify: async () => ({}) },
+      "../services/notification.service.js": { notify: async () => ({}), createNotification: async (_tx,data)=>{state.notifications.push(data);return {id:"notification-"+state.notifications.length};}, dispatchNotification: async()=>{} },
+      "../services/relationship-lock.js": source("backend/src/services/relationship-lock.ts"),
       "../sockets/realtime.js": { getRealtimeServer: () => null },
       "../utils/demo-accounts.js": source("backend/src/utils/demo-accounts.ts"),
       "../services/photo-visibility.js": publicPhotoPolicy,
@@ -914,6 +918,7 @@ test("one-sided see again stays private and creates no match", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.body.matched, false);
   assert.equal(f.state.matchesCreated.length, 0);
+  assert.equal(f.state.notifications.length,0);
 });
 test("mutual see again creates a real match tied to the plan", async () => {
   const f = experiencesFixture({ userId: "host1", experience: PAST_PLAN, planUsers: [guestUser], approvedRequests: [{ requesterId: "guest1" }], reciprocal: true });
@@ -921,6 +926,7 @@ test("mutual see again creates a real match tied to the plan", async () => {
   assert.equal(r.body.matched, true);
   assert.equal(f.state.matchesCreated[0].kind, "MUTUAL");
   assert.equal(f.state.matchesCreated[0].experienceId, "exp1");
+  assert.equal(f.state.notifications.length,2);
 });
 test("see again cannot revive a match someone already ended", async () => {
   const f = experiencesFixture({ userId: "host1", experience: PAST_PLAN, planUsers: [guestUser], approvedRequests: [{ requesterId: "guest1" }], reciprocal: true, existingMatch: { id: "m1", isActive: false, kind: "PLAN" } });
@@ -955,7 +961,7 @@ test("sample plans let testers try see-again before the plan happens", async () 
   assert.equal(r.body.plan.seeAgain.open, true);
 });
 test("the sample host always sees a tester again, so a match forms", async () => {
-  const f = experiencesFixture({ userId: "tester1", hostEmail: SAMPLE_HOST, viewerEmail: "review@sim-p.app", myRequest: { id: "r1", status: "APPROVED" }, existingRequest: { id: "r1", status: "APPROVED" }, planUsers: [{ id: "host1", profile: { displayName: "Host", birthDate: new Date("1990-01-01") }, photos: [] }] });
+  const f = experiencesFixture({ userId: "tester1", hostEmail: SAMPLE_HOST, viewerEmail: "review@sim-p.app", myRequest: { id: "r1", status: "APPROVED" }, existingRequest: { id: "r1", status: "APPROVED" }, approvedRequests:[{requesterId:"tester1"}], planUsers: [{ id: "host1", profile: { displayName: "Host", birthDate: new Date("1990-01-01") }, photos: [] }] });
   const r = await request(f.app).post("/experiences/exp1/see-again").send({ userId: "host1", again: true });
   assert.equal(r.body.matched, true);
   assert.equal(f.state.matchesCreated[0].kind, "MUTUAL");
@@ -1533,7 +1539,7 @@ test("session revocation persists an audit record", async () => {
   assert.equal(audit.data.metadata.operation, "REVOKE_SESSIONS");
   assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.data?.revokedAt instanceof Date && write.data?.reuseDetectedAt instanceof Date));
   assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.revokedAt?.not === null && write.data?.reuseDetectedAt instanceof Date));
-  assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.platform?.in?.includes("IOS") && write.data?.active === false));
+  assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.active === true && write.where?.platform === undefined && write.data?.active === false));
 });
 test("admin cannot revoke a super-admin session", async () => {
   const f = adminFixture({ target: { role: "SUPER_ADMIN" } });

@@ -33,7 +33,7 @@ describe('retired swipe discovery',()=>{
     expect(db.user.findUnique).not.toHaveBeenCalled();
   });
   it('allows historical undo without deactivating a plan-derived match',async()=>{
-    const tx={swipe:{findFirst:vi.fn().mockResolvedValue({id:'legacy',swipedId:'member-b'}),delete:vi.fn()},match:{updateMany:vi.fn()},dailyUsage:{upsert:vi.fn()}};
+    const tx={$executeRaw:vi.fn().mockResolvedValue(0),swipe:{findFirst:vi.fn().mockResolvedValue({id:'legacy',swipedId:'member-b'}),delete:vi.fn()},match:{updateMany:vi.fn()},dailyUsage:{upsert:vi.fn()}};
     db.$transaction.mockImplementation(async (fn)=>fn(tx));
     const r=await request(app).delete('/swipes/legacy');
     expect(r.status).toBe(200);

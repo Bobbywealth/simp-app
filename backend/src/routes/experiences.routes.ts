@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { NotificationType } from '@prisma/client';
+import type { NotificationType, Prisma } from '@prisma/client';
 import { isTrustedExperienceCover, publicExperience } from '../services/member-media.js';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, requireRole, type AuthedRequest } from '../middleware/auth.js';
 import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
-import { eligibleMemberWhere, eligibleMemberIds, counterpartEligible, requireEligiblePair, assertMemberEligibility, type MemberContext } from '../services/member-eligibility.service.js';
+import { eligibleMemberWhere, eligibleMemberIds, counterpartEligible, assertMemberEligibility, type MemberContext } from '../services/member-eligibility.service.js';
+import { lockRelationshipPairs } from '../services/relationship-lock.js';
 import { AppError } from '../utils/errors.js';
-import { notify } from '../services/notification.service.js';
+import { notify, createNotification, dispatchNotification } from '../services/notification.service.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 import { isDemoAccount, isSimulatedHost, sameDemoAudience } from '../utils/demo-accounts.js';
 
@@ -68,8 +69,8 @@ async function approvedCountsByExperience(experienceIds: string[]): Promise<Map<
 }
 
 /** Loads an experience and ensures the caller is its host. */
-async function getHostedExperience(experienceId: string, userId: string) {
-  const experience = await prisma.experience.findUnique({ where: { id: experienceId } });
+async function getHostedExperience(experienceId: string, userId: string, db: Prisma.TransactionClient = prisma) {
+  const experience = await db.experience.findUnique({ where: { id: experienceId } });
   if (!experience) {
     throw new AppError('experience_not_found', 404, 'Experience not found.');
   }
@@ -77,6 +78,33 @@ async function getHostedExperience(experienceId: string, userId: string) {
     throw new AppError('not_host', 403, 'Only the host can manage this experience.');
   }
   return experience;
+}
+
+/** Lock a plan before reading/changing its capacity or participants. */
+async function lockPlan(tx: Prisma.TransactionClient, id: string) {
+  await tx.$queryRaw`SELECT id FROM "Experience" WHERE id = ${id} FOR UPDATE`;
+}
+
+/** Caller holds the pair lock. Never revive an unmatched or blocked row. */
+async function ensurePlanConnection(tx: Prisma.TransactionClient, a: string, b: string, experienceId: string) {
+  const [userAId,userBId] = [a,b].sort() as [string,string];
+  const match = await tx.match.findUnique({ where: { userAId_userBId: { userAId,userBId } } });
+  if (!match) return tx.match.create({data:{userAId,userBId,kind:'PLAN',experienceId,conversation:{create:{}}}});
+  if (!match.isActive) return null;
+  await tx.conversation.createMany({data:[{matchId:match.id}],skipDuplicates:true});
+  return match;
+}
+
+async function stillUnblocked(a:string,b:string) {
+  const blocked = await prisma.block.findFirst({where:{OR:[{blockerId:a,blockedId:b},{blockerId:b,blockedId:a}]},select:{id:true}});
+  return !blocked;
+}
+
+/** Recheck the live actor/session and counterpart inside the mutation, after locks. */
+async function eligiblePlanPair(tx:Prisma.TransactionClient, req:AuthedRequest, otherId:string) {
+  const context = await assertMemberEligibility(req.userId!,tx,undefined,req.sessionFamilyId);
+  if (!await counterpartEligible(otherId,context,tx)) throw new AppError('recipient_unavailable',409,'This member is no longer available.');
+  return context;
 }
 
 // ---------------------------------------------------------------------------
@@ -427,51 +455,55 @@ experiencesRouter.patch('/experiences/:id', requireAuth, requireMemberEligibilit
   try {
     const id = z.string().min(1).parse(req.params.id);
     const input = updateExperienceSchema.parse(req.body);
-    const experience = await getHostedExperience(id, req.userId!);
+    const updated = await prisma.$transaction(async (tx) => {
+      await lockPlan(tx,id);
+      const experience = await getHostedExperience(id, req.userId!, tx);
 
-    if (input.startsAt !== undefined) {
-      const startsAt = new Date(input.startsAt);
-      if (startsAt <= new Date()) {
-        throw new AppError('starts_at_not_future', 400, 'Experience must start in the future.');
+      if (input.startsAt !== undefined) {
+        const startsAt = new Date(input.startsAt);
+        if (startsAt <= new Date()) {
+          throw new AppError('starts_at_not_future', 400, 'Experience must start in the future.');
+        }
       }
-    }
-    if (input.capacity !== undefined) {
-      const approvedCount = await prisma.experienceRequest.count({
-        where: { experienceId: id, status: 'APPROVED' },
-      });
-      if (input.capacity < approvedCount) {
-        throw new AppError(
-          'capacity_too_small',
-          400,
-          `Capacity cannot be less than the ${approvedCount} already approved guest(s).`,
-        );
-      }
-    }
-
-    const updated = await prisma.experience.update({
-      where: { id: experience.id },
-      data: {
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.startsAt !== undefined ? { startsAt: new Date(input.startsAt) } : {}),
-        ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
-        ...(input.imageUrl !== undefined ? { imageUrl: input.imageUrl } : {}),
-      },
-    });
-
-    // If capacity was raised on a FULL experience, reopen it.
-    if (input.capacity !== undefined && updated.status === 'FULL') {
-      const approvedCount = await prisma.experienceRequest.count({
-        where: { experienceId: id, status: 'APPROVED' },
-      });
-      if (input.capacity > approvedCount) {
-        await prisma.experience.update({
-          where: { id: experience.id },
-          data: { status: 'OPEN' },
+      if (input.capacity !== undefined) {
+        const approvedCount = await tx.experienceRequest.count({
+          where: { experienceId: id, status: 'APPROVED' },
         });
-        updated.status = 'OPEN';
+        if (input.capacity < approvedCount) {
+          throw new AppError(
+            'capacity_too_small',
+            400,
+            `Capacity cannot be less than the ${approvedCount} already approved guest(s).`,
+          );
+        }
       }
-    }
+
+      const updated = await tx.experience.update({
+        where: { id: experience.id },
+        data: {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.startsAt !== undefined ? { startsAt: new Date(input.startsAt) } : {}),
+          ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
+          ...(input.imageUrl !== undefined ? { imageUrl: input.imageUrl } : {}),
+        },
+      });
+
+      // If capacity was raised on a FULL experience, reopen it.
+      if (input.capacity !== undefined && updated.status === 'FULL') {
+        const approvedCount = await tx.experienceRequest.count({
+          where: { experienceId: id, status: 'APPROVED' },
+        });
+        if (input.capacity > approvedCount) {
+          await tx.experience.update({
+            where: { id: experience.id },
+            data: { status: 'OPEN' },
+          });
+          updated.status = 'OPEN';
+        }
+      }
+      return updated;
+    });
     res.json(publicExperience(updated));
   } catch (error) {
     next(error);
@@ -485,21 +517,26 @@ experiencesRouter.patch('/experiences/:id', requireAuth, requireMemberEligibilit
 experiencesRouter.post('/experiences/:id/cancel', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const id = z.string().min(1).parse(req.params.id);
-    const experience = await getHostedExperience(id, req.userId!);
-    if (experience.status === 'CANCELLED') {
-      throw new AppError('already_cancelled', 400, 'This experience is already cancelled.');
-    }
-    const updated = await prisma.experience.update({
-      where: { id: experience.id },
-      data: { status: 'CANCELLED' },
-    });
+    const {experience,updated,guests} = await prisma.$transaction(async (tx)=>{
+      await lockPlan(tx,id);
+      const experience = await getHostedExperience(id, req.userId!, tx);
+      if (experience.status === 'CANCELLED') {
+        throw new AppError('already_cancelled', 400, 'This experience is already cancelled.');
+      }
+      const updated = await tx.experience.update({
+        where: { id: experience.id },
+        data: { status: 'CANCELLED' },
+      });
 
-    // Notify all approved + pending guests that the experience was cancelled.
-    const guests = await prisma.experienceRequest.findMany({
-      where: { experienceId: id, status: { in: ['PENDING', 'APPROVED'] } },
-      select: { requesterId: true },
+      // Notify all approved + pending guests that the experience was cancelled.
+      const guests = await tx.experienceRequest.findMany({
+        where: { experienceId: id, status: { in: ['PENDING', 'APPROVED'] } },
+        select: { requesterId: true },
+      });
+      return {experience,updated,guests};
     });
     for (const guest of guests) {
+      if (!await stillUnblocked(req.userId!,guest.requesterId).catch(()=>false)) continue;
       void notify({
         userId: guest.requesterId,
         actorId: req.userId!,
@@ -534,113 +571,40 @@ experiencesRouter.post('/experiences/:id/requests', requireAuth, requireMemberEl
     const input = joinRequestSchema.parse(req.body);
     const me = req.userId!;
 
-    const experience = await prisma.experience.findUnique({ where: { id } });
-    if (!experience) {
-      throw new AppError('experience_not_found', 404, 'Experience not found.');
-    }
-    const [viewer, hostUser] = await Promise.all([
-      prisma.user.findUnique({ where: { id: me }, select: { email: true } }),
-      prisma.user.findUnique({ where: { id: experience.hostId }, select: { email: true } }),
-    ]);
-    if (!sameDemoAudience(viewer?.email, hostUser?.email) || !(await counterpartEligible(experience.hostId, memberContext(req)))) {
-      throw new AppError('experience_not_found', 404, 'Experience not found.');
-    }
-    if (experience.hostId === me) {
-      throw new AppError('cannot_request_own', 403, 'You cannot request to join your own experience.');
-    }
-    if (experience.status !== 'OPEN' || !experience.isActive) {
-      throw new AppError('experience_not_open', 400, 'This experience is not accepting requests.');
-    }
-    if (!experience.startsAt || experience.startsAt <= new Date()) {
-      throw new AppError('experience_started', 400, 'This experience has already started.');
-    }
-
-    // Block requests when either party has blocked the other.
-    const blockRelation = await prisma.block.findFirst({
-      where: {
-        OR: [
-          { blockerId: me, blockedId: experience.hostId },
-          { blockerId: experience.hostId, blockedId: me },
-        ],
-      },
-      select: { id: true },
-    });
-    if (blockRelation) {
-      throw new AppError('blocked', 403, 'You cannot request to join this experience.');
-    }
-
-    const existing = await prisma.experienceRequest.findFirst({
-      where: { experienceId: id, requesterId: me, status: { in: ['PENDING', 'APPROVED'] } },
-      select: { id: true, status: true },
-    });
-    if (existing) {
-      throw new AppError(
-        'request_exists',
-        409,
-        existing.status === 'APPROVED'
-          ? 'You are already joining this experience.'
-          : 'You already have a pending request for this experience.',
-      );
-    }
-
-    // Upsert: a prior CANCELLED/DECLINED row is revived as PENDING (unique constraint
-    // on [experienceId, requesterId] prevents a second row).
-    const joinRequest = await prisma.experienceRequest.upsert({
-      where: { experienceId_requesterId: { experienceId: id, requesterId: me } },
-      create: {
-        experienceId: id,
-        requesterId: me,
-        note: input.note,
-        status: 'PENDING',
-      },
-      update: {
-        note: input.note,
-        status: 'PENDING',
-      },
-    });
-
-    // Sample plans have a simulated host (a non-loginable test account), so a tester's request is
-    // approved straight away, the host connects and says hello in the plan chat.
-    if (isSimulatedHost(hostUser?.email)) {
-      const approvedCount = await prisma.experienceRequest.count({ where: { experienceId: id, status: 'APPROVED' } });
-      if (experience.capacity == null || approvedCount < experience.capacity) {
-        const approved = await prisma.experienceRequest.update({ where: { id: joinRequest.id }, data: { status: 'APPROVED' } });
-        const [userAId, userBId] = [experience.hostId, me].sort() as [string, string];
-        await prisma.match.upsert({
-          where: { userAId_userBId: { userAId, userBId } },
-          create: { userAId, userBId, kind: 'PLAN', experienceId: id, conversation: { create: {} } },
-          update: { isActive: true, deactivatedAt: null, deactivatedById: null },
-        });
-        await prisma.planMessage.create({
-          data: {
-            experienceId: id,
-            senderId: experience.hostId,
-            body: `Welcome! Glad you can make it to "${experience.title}". Say hi to everyone here, and ask me anything about the plan.`,
-          },
-        });
-        if (experience.capacity != null && approvedCount + 1 >= experience.capacity) {
-          await prisma.experience.update({ where: { id }, data: { status: 'FULL' } });
+    const result = await prisma.$transaction(async (tx) => {
+      await lockPlan(tx,id);
+      const experience = await tx.experience.findUnique({where:{id}});
+      if (!experience) throw new AppError('experience_not_found',404,'Experience not found.');
+      if (experience.hostId === me) throw new AppError('cannot_request_own',403,'You cannot request to join your own experience.');
+      await lockRelationshipPairs(tx,[[me,experience.hostId]]);
+      const context = await assertMemberEligibility(me,tx,undefined,req.sessionFamilyId);
+      const host = await tx.user.findUnique({where:{id:experience.hostId},select:{email:true}});
+      if (!host || !sameDemoAudience(context.email,host.email) || !await counterpartEligible(experience.hostId,context,tx)) throw new AppError('experience_not_found',404,'Experience not found.');
+      if (experience.status !== 'OPEN' || !experience.isActive) throw new AppError('experience_not_open',400,'This experience is not accepting requests.');
+      if (!experience.startsAt || experience.startsAt <= new Date()) throw new AppError('experience_started',400,'This experience has already started.');
+      const block = await tx.block.findFirst({where:{OR:[{blockerId:me,blockedId:experience.hostId},{blockerId:experience.hostId,blockedId:me}]},select:{id:true}});
+      if (block) throw new AppError('blocked',403,'You cannot request to join this experience.');
+      const existing = await tx.experienceRequest.findFirst({where:{experienceId:id,requesterId:me,status:{in:['PENDING','APPROVED']}},select:{id:true,status:true}});
+      if (existing) throw new AppError('request_exists',409,existing.status === 'APPROVED' ? 'You are already joining this experience.' : 'You already have a pending request for this experience.');
+      const joinRequest = await tx.experienceRequest.upsert({where:{experienceId_requesterId:{experienceId:id,requesterId:me}},create:{experienceId:id,requesterId:me,note:input.note,status:'PENDING'},update:{note:input.note,status:'PENDING'}});
+      // Only the isolated simulated-host audience has automatic fixture approval.
+      if (isSimulatedHost(host.email)) {
+        const count = await tx.experienceRequest.count({where:{experienceId:id,status:'APPROVED'}});
+        if (experience.capacity == null || count < experience.capacity) {
+          const approved = await tx.experienceRequest.update({where:{id:joinRequest.id},data:{status:'APPROVED'}});
+          await ensurePlanConnection(tx,experience.hostId,me,id);
+          await tx.planMessage.create({data:{experienceId:id,senderId:experience.hostId,body:'Welcome to this sample plan!'}});
+          if (experience.capacity != null && count+1 >= experience.capacity) await tx.experience.update({where:{id},data:{status:'FULL'}});
+          return {request:approved,experience,simulated:true};
         }
-        return res.status(201).json({
-          request: { id: approved.id, status: approved.status, note: approved.note, createdAt: approved.createdAt },
-        });
       }
-    }
-
-    void notify({
-      userId: experience.hostId,
-      actorId: me,
-      type: 'EXPERIENCE' as NotificationType,
-      entityId: id,
-      title: 'New join request',
-      body: `Someone wants to join "${experience.title}". Review their request.`,
-      data: { experienceId: id, requestId: joinRequest.id, route: `/experiences/${id}` },
-    }).catch(() => {});
-
-    getRealtimeServer()?.to(`user:${experience.hostId}`).emit('experience:request', {
-      experienceId: id,
-      requestId: joinRequest.id,
+      return {request:joinRequest,experience,simulated:false};
     });
+    const {request:joinRequest,experience,simulated} = result;
+    if (!simulated && await stillUnblocked(me,experience.hostId).catch(()=>false)) {
+      void notify({userId:experience.hostId,actorId:me,type:'EXPERIENCE' as NotificationType,entityId:id,title:'New join request',body:`Someone wants to join "${experience.title}". Review their request.`,data:{experienceId:id,requestId:joinRequest.id,route:`/experiences/${id}`}}).catch(()=>{});
+      getRealtimeServer()?.to(`user:${experience.hostId}`).emit('experience:request',{experienceId:id,requestId:joinRequest.id});
+    }
 
     res.status(201).json({
       request: {
@@ -663,46 +627,25 @@ experiencesRouter.delete('/experiences/:id/requests/mine', requireAuth, async (r
   try {
     const id = z.string().min(1).parse(req.params.id);
     const me = req.userId!;
-    const existing = await prisma.experienceRequest.findFirst({
-      where: { experienceId: id, requesterId: me, status: { in: ['PENDING', 'APPROVED'] } },
-      select: { id: true, status: true },
-    });
-    if (!existing) {
-      throw new AppError('request_not_found', 404, 'No active request found for this experience.');
-    }
-    const updated = await prisma.experienceRequest.update({
-      where: { id: existing.id },
-      data: { status: 'CANCELLED' },
-    });
-
-    // If an approved guest leaves a FULL experience, reopen it.
-    if (existing.status === 'APPROVED') {
-      const experience = await prisma.experience.findUnique({
-        where: { id },
-        select: { status: true, capacity: true },
-      });
-      if (experience?.status === 'FULL') {
-        const approvedCount = await prisma.experienceRequest.count({
-          where: { experienceId: id, status: 'APPROVED' },
-        });
-        if (experience.capacity == null || approvedCount < experience.capacity) {
-          await prisma.experience.update({ where: { id }, data: { status: 'OPEN' } });
+    const {updated,host} = await prisma.$transaction(async (tx)=>{
+      await lockPlan(tx,id);
+      const existing = await tx.experienceRequest.findFirst({where:{experienceId:id,requesterId:me,status:{in:['PENDING','APPROVED']}},select:{id:true,status:true}});
+      if (!existing) throw new AppError('request_not_found',404,'No active request found for this experience.');
+      const updated = await tx.experienceRequest.update({where:{id:existing.id},data:{status:'CANCELLED'}});
+      let host: {hostId:string;title:string} | null = null;
+      if (existing.status === 'APPROVED') {
+        const plan = await tx.experience.findUnique({where:{id},select:{status:true,capacity:true,hostId:true,title:true,startsAt:true}});
+        if (plan?.status === 'FULL' && plan.startsAt && plan.startsAt > new Date()) {
+          const count=await tx.experienceRequest.count({where:{experienceId:id,status:'APPROVED'}});
+          if (plan.capacity == null || count < plan.capacity) await tx.experience.update({where:{id},data:{status:'OPEN'}});
         }
+        host = plan;
       }
-      // Let the host know a guest left.
-      const host = await prisma.experience.findUnique({ where: { id }, select: { hostId: true, title: true } });
-      if (host) {
-        void notify({
-          userId: host.hostId,
-          actorId: me,
-          type: 'EXPERIENCE' as NotificationType,
-          entityId: id,
-          title: 'Guest left',
-          body: `A guest left "${host.title}".`,
-          data: { experienceId: id, route: `/experiences/${id}` },
-        }).catch(() => {});
-        getRealtimeServer()?.to(`user:${host.hostId}`).emit('experience:guest-left', { experienceId: id });
-      }
+      return {updated,host};
+    });
+    if (host && await stillUnblocked(me,host.hostId).catch(()=>false)) {
+      void notify({userId:host.hostId,actorId:me,type:'EXPERIENCE' as NotificationType,entityId:id,title:'Guest left',body:`A guest left "${host.title}".`,data:{experienceId:id,route:`/experiences/${id}`}}).catch(()=>{});
+      getRealtimeServer()?.to(`user:${host.hostId}`).emit('experience:guest-left',{experienceId:id});
     }
 
     res.json(updated);
@@ -767,12 +710,12 @@ experiencesRouter.post(
 
       const updated = await prisma.$transaction(async (tx) => {
         // Lock the experience row so concurrent approves can't overfill capacity.
-        await tx.$queryRaw`SELECT id FROM "Experience" WHERE id = ${experienceId} FOR UPDATE`;
+        await lockPlan(tx, experienceId);
 
         const joinRequest = await tx.experienceRequest.findUnique({
           where: { id: requestId },
           include: {
-            experience: { select: { id: true, hostId: true, capacity: true, status: true, title: true } },
+            experience: { select: { id: true, hostId: true, capacity: true, status: true, title: true, startsAt: true, isActive: true } },
             requester: { select: { profile: { select: { displayName: true } } } },
           },
         });
@@ -782,11 +725,19 @@ experiencesRouter.post(
         if (joinRequest.experience.hostId !== me) {
           throw new AppError('not_host', 403, 'Only the host can approve requests.');
         }
-        await requireEligiblePair(me, joinRequest.requesterId, tx);
+        await lockRelationshipPairs(tx, [[me, joinRequest.requesterId]]);
+        await eligiblePlanPair(tx, req, joinRequest.requesterId);
         const blocked = await tx.block.findFirst({ where: { OR: [{ blockerId: me, blockedId: joinRequest.requesterId }, { blockerId: joinRequest.requesterId, blockedId: me }] } });
         if (blocked) throw new AppError('blocked', 403, 'This request is unavailable.');
+        if (joinRequest.status === 'APPROVED') {
+          const approvedCount = await tx.experienceRequest.count({where:{experienceId,status:'APPROVED'}});
+          return { approved: { ...joinRequest, requester: { ...joinRequest.requester, id: joinRequest.requesterId } }, approvedCount, experienceStatus:joinRequest.experience.status, notificationId:null, transitioned:false };
+        }
         if (joinRequest.status !== 'PENDING') {
           throw new AppError('request_not_pending', 400, 'Only pending requests can be approved.');
+        }
+        if (!joinRequest.experience.isActive || !joinRequest.experience.startsAt || joinRequest.experience.startsAt <= new Date()) {
+          throw new AppError('experience_not_open', 400, 'This experience is not accepting guests.');
         }
         if (joinRequest.experience.status !== 'OPEN' && joinRequest.experience.status !== 'FULL') {
           throw new AppError('experience_not_open', 400, 'This experience is not accepting guests.');
@@ -812,41 +763,20 @@ experiencesRouter.post(
         if (capacity != null && approvedCount + 1 >= capacity) {
           await tx.experience.update({ where: { id: experienceId }, data: { status: 'FULL' } });
         }
-        return { approved, approvedCount: approvedCount + 1, becameFull: capacity != null && approvedCount + 1 >= capacity };
+        await ensurePlanConnection(tx, me, approved.requesterId, experienceId);
+        const notification = await createNotification(tx, {
+          userId: approved.requesterId, actorId: me, type: 'EXPERIENCE' as NotificationType,
+          entityId: experienceId, title: "You're in!", body: "Your request to join a plan was approved.",
+          data: { experienceId, requestId: approved.id, route: `/experiences/${experienceId}` },
+        });
+        return { approved, approvedCount: approvedCount + 1, experienceStatus: capacity != null && approvedCount + 1 >= capacity ? 'FULL' as const : 'OPEN' as const, notificationId:notification.id, transitioned:true };
       });
 
-      const { approved: approvedRequest, approvedCount: newApprovedCount, becameFull } = updated;
-
-      // Notify the requester (outside the transaction so a push failure can't roll back the approval).
-      const requesterName = approvedRequest.requester.profile?.displayName ?? 'Someone';
-      void notify({
-        userId: approvedRequest.requesterId,
-        actorId: me,
-        type: 'EXPERIENCE' as NotificationType,
-        entityId: experienceId,
-        title: "You're in!",
-        body: `${requesterName}, your request to join "${approvedRequest.experience.title}" was approved.`,
-        data: { experienceId, requestId: approvedRequest.id, route: `/experiences/${experienceId}` },
-      }).catch(() => {});
-
-      getRealtimeServer()?.to(`user:${approvedRequest.requesterId}`).emit('experience:approved', {
-        experienceId,
-        requestId: approvedRequest.id,
-      });
-
-      // Create a 1:1 thread so host and guest can coordinate logistics.
-      const [userAId, userBId] = [me, approvedRequest.requesterId].sort() as [string, string];
-      await prisma.match.upsert({
-        where: { userAId_userBId: { userAId, userBId } },
-        create: {
-          userAId,
-          userBId,
-          kind: 'PLAN',
-          experienceId,
-          conversation: { create: {} },
-        },
-        update: { isActive: true, deactivatedAt: null, deactivatedById: null },
-      });
+      const { approved: approvedRequest, approvedCount: newApprovedCount, experienceStatus, notificationId, transitioned } = updated;
+      if (transitioned && notificationId && await stillUnblocked(me, approvedRequest.requesterId).catch(() => false)) {
+        void dispatchNotification(notificationId).catch(() => {});
+        getRealtimeServer()?.to(`user:${approvedRequest.requesterId}`).emit('experience:approved', {experienceId, requestId: approvedRequest.id});
+      }
 
       res.json({
         request: {
@@ -862,7 +792,7 @@ experiencesRouter.post(
           },
         },
         approvedCount: newApprovedCount,
-        experienceStatus: becameFull ? 'FULL' : 'OPEN',
+        experienceStatus,
       });
     } catch (error) {
       next(error);
@@ -881,44 +811,49 @@ experiencesRouter.post(
     try {
       const experienceId = z.string().min(1).parse(req.params.id);
       const requestId = z.string().min(1).parse(req.params.requestId);
-      const experience = await getHostedExperience(experienceId, req.userId!);
+      const {experience,declined} = await prisma.$transaction(async (tx)=>{
+        await lockPlan(tx,experienceId);
+        const experience = await getHostedExperience(experienceId, req.userId!, tx);
 
-      const joinRequest = await prisma.experienceRequest.findUnique({ where: { id: requestId } });
-      if (!joinRequest || joinRequest.experienceId !== experience.id) {
-        throw new AppError('request_not_found', 404, 'Request not found.');
-      }
-      if (joinRequest.status !== 'PENDING') {
-        throw new AppError('request_not_pending', 400, 'Only pending requests can be declined.');
-      }
+        const joinRequest = await tx.experienceRequest.findUnique({ where: { id: requestId } });
+        if (!joinRequest || joinRequest.experienceId !== experience.id) {
+          throw new AppError('request_not_found', 404, 'Request not found.');
+        }
+        if (joinRequest.status !== 'PENDING') {
+          throw new AppError('request_not_pending', 400, 'Only pending requests can be declined.');
+        }
 
-      const declined = await prisma.experienceRequest.update({
-        where: { id: requestId },
-        data: { status: 'DECLINED' },
-        include: {
-          requester: {
-            select: {
-              id: true,
-              profile: { select: { displayName: true, birthDate: true } },
-              photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+        const declined = await tx.experienceRequest.update({
+          where: { id: requestId },
+          data: { status: 'DECLINED' },
+          include: {
+            requester: {
+              select: {
+                id: true,
+                profile: { select: { displayName: true, birthDate: true } },
+                photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+              },
             },
           },
-        },
+        });
+        return {experience,declined};
       });
+      if (await stillUnblocked(req.userId!,declined.requesterId).catch(()=>false)) {
+        void notify({
+          userId: declined.requesterId,
+          actorId: req.userId!,
+          type: 'EXPERIENCE' as NotificationType,
+          entityId: experience.id,
+          title: 'Request declined',
+          body: `Your request to join "${experience.title}" wasn't approved this time.`,
+          data: { experienceId: experience.id, requestId: declined.id, route: `/experiences/${experience.id}` },
+        }).catch(() => {});
 
-      void notify({
-        userId: declined.requesterId,
-        actorId: req.userId!,
-        type: 'EXPERIENCE' as NotificationType,
-        entityId: experience.id,
-        title: 'Request declined',
-        body: `Your request to join "${experience.title}" wasn't approved this time.`,
-        data: { experienceId: experience.id, requestId: declined.id, route: `/experiences/${experience.id}` },
-      }).catch(() => {});
-
-      getRealtimeServer()?.to(`user:${declined.requesterId}`).emit('experience:declined', {
-        experienceId: experience.id,
-        requestId: declined.id,
-      });
+        getRealtimeServer()?.to(`user:${declined.requesterId}`).emit('experience:declined', {
+          experienceId: experience.id,
+          requestId: declined.id,
+        });
+      }
 
       res.json({
         request: {
@@ -951,50 +886,55 @@ experiencesRouter.delete(
     try {
       const experienceId = z.string().min(1).parse(req.params.id);
       const requestId = z.string().min(1).parse(req.params.requestId);
-      const experience = await getHostedExperience(experienceId, req.userId!);
+      const {experience,removed} = await prisma.$transaction(async (tx)=>{
+        await lockPlan(tx,experienceId);
+        const experience = await getHostedExperience(experienceId, req.userId!, tx);
 
-      const joinRequest = await prisma.experienceRequest.findUnique({ where: { id: requestId } });
-      if (!joinRequest || joinRequest.experienceId !== experience.id) {
-        throw new AppError('request_not_found', 404, 'Request not found.');
-      }
-      if (joinRequest.status !== 'APPROVED') {
-        throw new AppError('request_not_approved', 400, 'Only approved guests can be removed.');
-      }
+        const joinRequest = await tx.experienceRequest.findUnique({ where: { id: requestId } });
+        if (!joinRequest || joinRequest.experienceId !== experience.id) {
+          throw new AppError('request_not_found', 404, 'Request not found.');
+        }
+        if (joinRequest.status !== 'APPROVED') {
+          throw new AppError('request_not_approved', 400, 'Only approved guests can be removed.');
+        }
 
-      const removed = await prisma.experienceRequest.update({
-        where: { id: requestId },
-        data: { status: 'CANCELLED' },
-        include: {
-          requester: {
-            select: {
-              id: true,
-              profile: { select: { displayName: true, birthDate: true } },
-              photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+        const removed = await tx.experienceRequest.update({
+          where: { id: requestId },
+          data: { status: 'CANCELLED' },
+          include: {
+            requester: {
+              select: {
+                id: true,
+                profile: { select: { displayName: true, birthDate: true } },
+                photos: { where: publicPhotoWhere(), orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+              },
             },
           },
-        },
-      });
+        });
 
-      // Reopen if the experience was FULL.
-      if (experience.status === 'FULL') {
-        await prisma.experience.update({
-          where: { id: experienceId },
-          data: { status: 'OPEN' },
+        // Reopen if the experience was FULL.
+        if (experience.status === 'FULL') {
+          await tx.experience.update({
+            where: { id: experienceId },
+            data: { status: 'OPEN' },
+          });
+        }
+        return {experience,removed};
+      });
+      if (await stillUnblocked(req.userId!,removed.requesterId).catch(()=>false)) {
+        void notify({
+          userId: removed.requesterId,
+          actorId: req.userId!,
+          type: 'EXPERIENCE' as NotificationType,
+          entityId: experienceId,
+          title: 'Removed from experience',
+          body: `You were removed from "${experience.title}".`,
+          data: { experienceId, route: `/experiences/${experienceId}` },
+        }).catch(() => {});
+        getRealtimeServer()?.to(`user:${removed.requesterId}`).emit('experience:removed', {
+          experienceId,
         });
       }
-
-      void notify({
-        userId: removed.requesterId,
-        actorId: req.userId!,
-        type: 'EXPERIENCE' as NotificationType,
-        entityId: experienceId,
-        title: 'Removed from experience',
-        body: `You were removed from "${experience.title}".`,
-        data: { experienceId, route: `/experiences/${experienceId}` },
-      }).catch(() => {});
-      getRealtimeServer()?.to(`user:${removed.requesterId}`).emit('experience:removed', {
-        experienceId,
-      });
 
       res.json({
         request: {
@@ -1071,99 +1011,57 @@ experiencesRouter.post('/experiences/:id/see-again', requireAuth, requireMemberE
     const input = seeAgainSchema.parse(req.body);
     if (input.userId === me) throw new AppError('invalid_target', 400, 'Pick someone else from the plan.');
 
-    const experience = await prisma.experience.findUnique({ where: { id: experienceId } });
-    if (!experience || !experience.isActive || experience.status === 'CANCELLED') {
-      throw new AppError('experience_not_found', 404, 'Experience not found.');
-    }
-    const [viewerUser, hostUser] = await Promise.all([
-      prisma.user.findUnique({ where: { id: me }, select: { email: true } }),
-      prisma.user.findUnique({ where: { id: experience.hostId }, select: { email: true } }),
-    ]);
-    if (!sameDemoAudience(viewerUser?.email, hostUser?.email) || (experience.hostId !== me && !(await counterpartEligible(experience.hostId, memberContext(req))))) {
-      throw new AppError('experience_not_found', 404, 'Experience not found.');
-    }
-    const simulatedHost = isSimulatedHost(hostUser?.email);
-    if (!seeAgainWindow(experience.startsAt, new Date(), simulatedHost).open) {
-      throw new AppError('see_again_closed', 400, 'You can say who you would like to see again after the plan has happened.');
-    }
-
-    // Both people must have actually been part of this plan (host or approved guest), and not be blocked.
-    const people = await loadPlanPeople(experience, me, memberContext(req));
-    const iAmParticipant =
-      experience.hostId === me ||
-      !!(await prisma.experienceRequest.findFirst({
-        where: { experienceId, requesterId: me, status: 'APPROVED' },
-        select: { id: true },
-      }));
-    if (!iAmParticipant || !people.some((p) => p.id === input.userId)) {
-      throw new AppError('not_on_this_plan', 403, 'You can only choose people who were on this plan.');
-    }
-
-    if (!input.again) {
-      await prisma.experienceSeeAgain.deleteMany({ where: { experienceId, fromUserId: me, toUserId: input.userId } });
-      return res.json({ again: false, matched: false });
-    }
-
-    await prisma.experienceSeeAgain.upsert({
-      where: { experienceId_fromUserId_toUserId: { experienceId, fromUserId: me, toUserId: input.userId } },
-      create: { experienceId, fromUserId: me, toUserId: input.userId },
-      update: {},
-    });
-    let reciprocal = await prisma.experienceSeeAgain.findUnique({
-      where: { experienceId_fromUserId_toUserId: { experienceId, fromUserId: input.userId, toUserId: me } },
-      select: { id: true },
-    });
-    if (!reciprocal && simulatedHost && input.userId === experience.hostId) {
-      // The sample host always wants to see a tester again, so the match flow can be tried end to end.
-      reciprocal = await prisma.experienceSeeAgain.upsert({
-        where: { experienceId_fromUserId_toUserId: { experienceId, fromUserId: input.userId, toUserId: me } },
-        create: { experienceId, fromUserId: input.userId, toUserId: me },
-        update: {},
-        select: { id: true },
-      });
-    }
-    if (!reciprocal) {
-      // One-sided: never reveal anything to the other person.
-      return res.json({ again: true, matched: false });
-    }
-
-    const [userAId, userBId] = [me, input.userId].sort() as [string, string];
-    const existing = await prisma.match.findUnique({ where: { userAId_userBId: { userAId, userBId } } });
-    if (existing && !existing.isActive) {
-      // One of them unmatched earlier; a see-again must not undo that.
-      return res.json({ again: true, matched: false });
-    }
-    const match = existing
-      ? await prisma.match.update({
-          where: { id: existing.id },
-          data: { kind: 'MUTUAL', experienceId: existing.experienceId ?? experienceId },
-        })
-      : await prisma.match.create({
-          data: { userAId, userBId, kind: 'MUTUAL', experienceId, conversation: { create: {} } },
-        });
-    if (existing && !(await prisma.conversation.findUnique({ where: { matchId: match.id }, select: { id: true } }))) {
-      await prisma.conversation.create({ data: { matchId: match.id } });
-    }
-
-    if (!existing || existing.kind !== 'MUTUAL') {
-      const names = await prisma.profile.findMany({
-        where: { userId: { in: [me, input.userId] } },
-        select: { userId: true, displayName: true },
-      });
-      const nameOf = (id: string) => names.find((n) => n.userId === id)?.displayName ?? 'someone from your plan';
-      for (const [userId, otherId] of [[me, input.userId], [input.userId, me]] as const) {
-        void notify({
-          userId,
-          actorId: otherId,
-          type: 'MATCH' as NotificationType,
-          entityId: match.id,
-          title: "It's a match",
-          body: `You and ${nameOf(otherId)} both want to see each other again after "${experience.title}".`,
-          data: { experienceId, route: `/matches/${match.id}` },
-        }).catch(() => {});
+    const result = await prisma.$transaction(async (tx) => {
+      await lockPlan(tx, experienceId);
+      const experience = await tx.experience.findUnique({where:{id:experienceId}});
+      if (!experience || !experience.isActive || experience.status === 'CANCELLED' || experience.status === 'DRAFT') throw new AppError('experience_not_found',404,'Experience not found.');
+      await lockRelationshipPairs(tx, [[me,input.userId],[me,experience.hostId],[input.userId,experience.hostId]]);
+      const context = await eligiblePlanPair(tx,req,input.userId);
+      const host = await tx.user.findUnique({where:{id:experience.hostId},select:{email:true}});
+      if (!host || !sameDemoAudience(context.email,host.email) || (experience.hostId !== me && !await counterpartEligible(experience.hostId,context,tx))) throw new AppError('experience_not_found',404,'Experience not found.');
+      const blocked = await tx.block.findFirst({where:{OR:[
+        {blockerId:me,blockedId:input.userId},{blockerId:input.userId,blockedId:me},
+        {blockerId:me,blockedId:experience.hostId},{blockerId:experience.hostId,blockedId:me},
+        {blockerId:input.userId,blockedId:experience.hostId},{blockerId:experience.hostId,blockedId:input.userId},
+      ]},select:{id:true}});
+      if (blocked) throw new AppError('not_on_this_plan',403,'You can only choose people who were on this plan.');
+      const simulatedHost = isSimulatedHost(host.email);
+      if (!seeAgainWindow(experience.startsAt,new Date(),simulatedHost).open) throw new AppError('see_again_closed',400,'You can say who you would like to see again after the plan has happened.');
+      const approved = await tx.experienceRequest.findMany({where:{experienceId,requesterId:{in:[me,input.userId]},status:'APPROVED'},select:{requesterId:true}});
+      const participants = new Set([experience.hostId,...approved.map(r=>r.requesterId)]);
+      if (!participants.has(me) || !participants.has(input.userId)) throw new AppError('not_on_this_plan',403,'You can only choose people who were on this plan.');
+      const notificationIds: string[] = [];
+      if (!input.again) {
+        await tx.experienceSeeAgain.deleteMany({where:{experienceId,fromUserId:me,toUserId:input.userId}});
+        return {body:{again:false,matched:false},notificationIds};
       }
+      const [userAId,userBId] = [me,input.userId].sort() as [string,string];
+      const existing = await tx.match.findUnique({where:{userAId_userBId:{userAId,userBId}}});
+      if (existing && !existing.isActive) {
+        await tx.experienceSeeAgain.deleteMany({where:{experienceId,fromUserId:me,toUserId:input.userId}});
+        return {body:{again:false,matched:false},notificationIds};
+      }
+      await tx.experienceSeeAgain.upsert({where:{experienceId_fromUserId_toUserId:{experienceId,fromUserId:me,toUserId:input.userId}},create:{experienceId,fromUserId:me,toUserId:input.userId},update:{}});
+      let reciprocal = await tx.experienceSeeAgain.findUnique({where:{experienceId_fromUserId_toUserId:{experienceId,fromUserId:input.userId,toUserId:me}},select:{id:true}});
+      if (!reciprocal && simulatedHost && input.userId === experience.hostId) {
+        reciprocal = await tx.experienceSeeAgain.upsert({where:{experienceId_fromUserId_toUserId:{experienceId,fromUserId:input.userId,toUserId:me}},create:{experienceId,fromUserId:input.userId,toUserId:me},update:{},select:{id:true}});
+      }
+      if (!reciprocal) return {body:{again:true,matched:false},notificationIds};
+      const match = existing
+        ? (existing.kind === 'MUTUAL' && existing.experienceId) ? existing : await tx.match.update({where:{id:existing.id},data:{kind:'MUTUAL',experienceId:existing.experienceId ?? experienceId}})
+        : await tx.match.create({data:{userAId,userBId,kind:'MUTUAL',experienceId,conversation:{create:{}}}});
+      if (existing) await tx.conversation.createMany({data:[{matchId:match.id}],skipDuplicates:true});
+      // Persist one notification per person in the same successful transition, not on retry.
+      if (!existing || existing.kind !== 'MUTUAL') for (const [userId,otherId] of [[me,input.userId],[input.userId,me]] as const) {
+        const notification = await createNotification(tx,{userId,actorId:otherId,type:'MATCH' as NotificationType,entityId:match.id,title:"It's a match",body:'You have a mutual connection from a plan.',data:{experienceId,route:`/matches/${match.id}`}});
+        notificationIds.push(notification.id);
+      }
+      return {body:{again:true,matched:true,matchId:match.id},notificationIds};
+    });
+    if (result.notificationIds.length && await stillUnblocked(me,input.userId).catch(()=>false)) {
+      for (const id of result.notificationIds) void dispatchNotification(id).catch(()=>{});
     }
-    return res.json({ again: true, matched: true, matchId: match.id });
+    return res.json(result.body);
   } catch (error) {
     next(error);
   }

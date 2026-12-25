@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
+import { lockRelationshipPairs } from '../services/relationship-lock.js';
 import { AppError } from '../utils/errors.js';
 
 export const moderationRouter = Router();
@@ -45,6 +46,7 @@ moderationRouter.post('/blocks', requireAuth, async (req: AuthedRequest, res, ne
     if (!target) throw new AppError('user_not_found', 404, 'User not found.');
 
     await prisma.$transaction(async (tx) => {
+      await lockRelationshipPairs(tx, [[userId, blockedId]]);
       await tx.block.upsert({
         where: { blockerId_blockedId: { blockerId: userId, blockedId } },
         create: { blockerId: userId, blockedId },
@@ -72,8 +74,9 @@ moderationRouter.post('/blocks', requireAuth, async (req: AuthedRequest, res, ne
 
 moderationRouter.delete('/blocks/:blockedId', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
-    await prisma.block.deleteMany({
-      where: { blockerId: req.userId!, blockedId: req.params.blockedId! },
+    await prisma.$transaction(async (tx) => {
+      await lockRelationshipPairs(tx, [[req.userId!, req.params.blockedId!]]);
+      await tx.block.deleteMany({ where: { blockerId: req.userId!, blockedId: req.params.blockedId! } });
     });
     res.json({ ok: true });
   } catch (error) {
