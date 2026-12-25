@@ -1,12 +1,13 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { assertMemberEligibility } from './member-eligibility.service.js';
-import { deleteRoomForModeration, inspectBroadcasterMedia, livekitPublicConfig, startRecording, stopRecording, verifyBroadcasterMedia } from './livekit.service.js';
+import { deleteRoomForModeration, inspectBroadcasterMedia, livekitPublicConfig, startRecording, stopRecordingForCleanup, verifyBroadcasterMedia } from './livekit.service.js';
 import { trackAnalytics } from './analytics.service.js';
 import { AppError } from '../utils/errors.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 import { logger } from '../utils/logger.js';
 
-const PENDING_LIFETIME_MS = 10 * 60 * 1000;
+export const PENDING_LIFETIME_MS = 10 * 60 * 1000;
 const CHECK_INTERVAL_MS = 15 * 1000;
 const CHECK_BATCH = 12;
 const MISSING_GRACE_MS = 30_000;
@@ -46,6 +47,47 @@ export async function activatePendingBroadcast(streamId: string, broadcasterId: 
   return true;
 }
 
+const cleanupInFlight = new Map<string, Promise<boolean>>();
+export function cleanupEndedBroadcast(streamId: string): Promise<boolean> {
+  const current = cleanupInFlight.get(streamId);
+  if (current) return current;
+  const operation = (async () => {
+    if (!livekitPublicConfig()) return false;
+    const pending = await prisma.liveStream.findFirst({
+      where: { id: streamId, status: 'ENDED', providerCleanupPending: true }, select: { id: true, updatedAt: true },
+    });
+    if (!pending) return true;
+    try {
+      await deleteRoomForModeration(streamId);
+      await stopRecordingForCleanup(streamId);
+      const cleared = await prisma.liveStream.updateMany({
+        // A late-starting recording or other concurrent cleanup marker update
+        // must not be erased by this older provider observation.
+        where: { id: streamId, status: 'ENDED', providerCleanupPending: true, updatedAt: pending.updatedAt },
+        data: { providerCleanupPending: false },
+      });
+      return Boolean(cleared.count);
+    } catch {
+      // Provider/network failure is never interpreted as successful cleanup.
+      return false;
+    }
+  })().catch(() => false).finally(() => cleanupInFlight.delete(streamId));
+  cleanupInFlight.set(streamId, operation);
+  return operation;
+}
+
+/** CAS the database state first, immediately removing a stream from listings
+ * and denying new viewer access even while provider cleanup is unavailable.
+ * Only the winning transition sends an ended event; cleanup is retriable. */
+export async function closeBroadcast(streamId: string, reason: string, expected: Prisma.LiveStreamWhereInput = {}): Promise<boolean> {
+  const closed = await prisma.liveStream.updateMany({
+    where: { id: streamId, status: { in: ['PENDING', 'LIVE'] }, AND: [expected] },
+    data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0, providerCleanupPending: true },
+  });
+  if (closed.count) getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', { streamId, reason });
+  return Boolean(closed.count);
+}
+
 /** Legacy clients publish tracks without calling the confirmation endpoint.
  * The fallback inspects only bounded newly-created pending records. It never
  * reconciles pre-existing production LIVE rows or trusts an old socket event. */
@@ -62,26 +104,19 @@ export function startPendingBroadcastReconciliation() {
         select: { id: true, recordingEgressId: true },
       });
       for (const row of stale) {
-        const changed = await prisma.liveStream.updateMany({
-          where: { id: row.id, status: 'PENDING', startedAt: { lt: cutoff } },
-          data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0, providerCleanupPending: true },
-        });
-        if (!changed.count) continue;
+        await closeBroadcast(row.id, 'preview_expired', { status: 'PENDING', startedAt: { lt: cutoff } });
       }
-      if (!livekitPublicConfig()) return;
-      // Expired pending streams are hidden immediately, with durable retry
-      // until the media provider confirms their room has been closed.
+      if (livekitPublicConfig()) {
+      // Expired or explicitly ended streams are hidden immediately, with
+      // durable retry until both media room and recording egress are closed.
       const cleanup = await prisma.liveStream.findMany({
         where: { status: 'ENDED', providerCleanupPending: true },
-        orderBy: { endedAt: 'asc' }, take: CHECK_BATCH,
-        select: { id: true, recordingEgressId: true },
+        orderBy: [{ lastPublicationCheckAt: { sort: 'asc', nulls: 'first' } }, { endedAt: 'asc' }], take: CHECK_BATCH,
+        select: { id: true },
       });
       await Promise.all(cleanup.map(async (row) => {
-        try {
-          await deleteRoomForModeration(row.id);
-          await prisma.liveStream.updateMany({ where: { id: row.id, status: 'ENDED' }, data: { providerCleanupPending: false } });
-          void stopRecording(row.id, row.recordingEgressId).catch(() => undefined);
-        } catch { /* durable marker preserves the next retry */ }
+        await prisma.liveStream.updateMany({ where: { id: row.id, status: 'ENDED', providerCleanupPending: true }, data: { lastPublicationCheckAt: new Date() } });
+        await cleanupEndedBroadcast(row.id);
       }));
       const pending = await prisma.liveStream.findMany({
         where: { status: 'PENDING', startedAt: { gte: cutoff } },
@@ -98,6 +133,7 @@ export function startPendingBroadcastReconciliation() {
         if (!claimed.count) return;
         await activatePendingBroadcast(row.id, row.broadcasterId).catch(() => undefined);
       }));
+      }
       // New confirmed streams may come from old clients with no broadcaster
       // socket. Only provider-confirmed absence (never timeout/config failure)
       // can close them; require two checks over the disconnect grace period.
@@ -112,13 +148,10 @@ export function startPendingBroadcastReconciliation() {
           await assertMemberEligibility(row.broadcasterId);
         } catch (error) {
           if (!(error instanceof AppError)) return;
-          // An authoritative member eligibility rejection removes existing
-          // provider media as well as future token and socket access.
-          try { await deleteRoomForModeration(row.id); } catch { return; }
-          const revoked = await prisma.liveStream.updateMany({ where: { id: row.id, status: 'LIVE' }, data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 } });
-          if (revoked.count) {
-            getRealtimeServer()?.to(`stream:${row.id}`).emit('live:ended', { streamId: row.id, reason: 'eligibility_revoked' });
-            void stopRecording(row.id, row.recordingEgressId).catch(() => undefined);
+          // Authoritative eligibility revocation hides first, even if
+          // media-provider termination fails and must retry.
+          if (await closeBroadcast(row.id, 'eligibility_revoked', { status: 'LIVE' })) {
+            await cleanupEndedBroadcast(row.id);
           }
           return;
         }
@@ -137,18 +170,8 @@ export function startPendingBroadcastReconciliation() {
           } });
           return;
         }
-        try {
-          await deleteRoomForModeration(row.id);
-        } catch {
-          return;
-        }
-        const closed = await prisma.liveStream.updateMany({
-          where: { id: row.id, status: 'LIVE', mediaMissingSince: row.mediaMissingSince },
-          data: { status: 'ENDED', endedAt: now, viewerCount: 0 },
-        });
-        if (closed.count) {
-          getRealtimeServer()?.to(`stream:${row.id}`).emit('live:ended', { streamId: row.id, reason: 'provider_disconnect' });
-          void stopRecording(row.id, row.recordingEgressId).catch(() => undefined);
+        if (await closeBroadcast(row.id, 'provider_disconnect', { status: 'LIVE', mediaMissingSince: row.mediaMissingSince })) {
+          await cleanupEndedBroadcast(row.id);
         }
       }));
     } catch {
