@@ -14,6 +14,8 @@ import {
 } from '../lib/experiences';
 import { ExperienceCover } from '../components/ExperienceCover';
 import { MyPlanPreview } from '../components/MyPlanPreview';
+import { PlanStarters } from '../components/PlanStarters';
+import { starterLink } from '../lib/plan-starters';
 import { SimpLogo } from '../components/SimpLogo';
 
 const PAGE_SIZE = 12;
@@ -204,6 +206,7 @@ export default function Experiences() {
             >
               Host your own
             </button>
+            <PlanStarters onChoose={(starter) => navigate(starterLink(starter.id, city))} />
           </div>
         )}
 
