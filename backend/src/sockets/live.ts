@@ -7,6 +7,7 @@ import { logger } from '../utils/logger.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { deleteRoom, stopRecording } from '../services/livekit.service.js';
 import { setRealtimeServer } from './realtime.js';
+import { requireActiveAccessSession, sessionRoom, activeSocketFamilies } from '../services/session-access.service.js';
 import { assertMemberEligibility, counterpartEligible, currentLegalContext, eligibleMemberIds, requireEligiblePair } from '../services/member-eligibility.service.js';
 
 const STREAM_MAX_DURATION_MS = 4 * 60 * 60 * 1_000;
@@ -15,6 +16,7 @@ const BROADCAST_RECONNECT_GRACE_MS = 30 * 1_000;
 
 type SocketData = {
   userId: string;
+  sessionFamilyId: string;
   streamId?: string;
   authorizedConversations: Set<string>;
 };
@@ -147,8 +149,10 @@ export function attachLiveSocket(httpServer: HttpServer) {
     try {
       const claims = verifyAccessToken(token);
       if (claims.typ !== 'access') return next(new Error('invalid_token_type'));
+      await requireActiveAccessSession(claims.sub,claims.sid);
       await assertMemberEligibility(claims.sub);
       socket.data.userId = claims.sub;
+      socket.data.sessionFamilyId = claims.sid!;
       socket.data.authorizedConversations = new Set<string>();
       return next();
     } catch (error) {
@@ -160,10 +164,11 @@ export function attachLiveSocket(httpServer: HttpServer) {
     const socket = rawSocket as AuthedSocket;
     const userId = socket.data.userId;
     socket.join(`user:${userId}`);
+    socket.join(sessionRoom(userId,socket.data.sessionFamilyId));
     // Recheck live eligibility on member actions; cleanup is always available.
     socket.use(async ([event], next) => {
       if (['conversation:leave','live:leave','live:end'].includes(event)) return next();
-      try { await assertMemberEligibility(userId); return next(); }
+      try { await assertMemberEligibility(userId,prisma,undefined,socket.data.sessionFamilyId); return next(); }
       catch (error) { socket.emit('member:eligibility-required', { error: (error as {code?:string})?.code ?? 'member_eligibility_required' }); socket.disconnect(true); return next(new Error('member_eligibility_required')); }
     });
 
@@ -489,7 +494,8 @@ export function attachLiveSocket(httpServer: HttpServer) {
       const ids = [...new Set(connected.map(s => s.data.userId))];
       const valid = new Set<string>();
       for (let i=0; i<ids.length; i+=200) for (const id of await eligibleMemberIds(ids.slice(i,i+200), legal)) valid.add(id);
-      for (const socket of connected) if (!valid.has(socket.data.userId)) socket.disconnect(true);
+      const sessions=await activeSocketFamilies(connected.map(socket=>({userId:socket.data.userId,familyId:socket.data.sessionFamilyId})));
+      for (const socket of connected) if (!valid.has(socket.data.userId)||!sessions.has(sessionRoom(socket.data.userId,socket.data.sessionFamilyId))) socket.disconnect(true);
     } catch {
       for (const socket of connected) socket.disconnect(true);
     } finally { checkingEligibility = false; }

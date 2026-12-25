@@ -15,7 +15,7 @@ async function main() {
   const { signAccessToken } = await import('../src/utils/jwt.js');
   const { isAdultBirthDate } = await import('../src/services/member-eligibility.service.js');
   const app = createApp(), api = request(app);
-  const auth = (id: string) => ({ Authorization: 'Bearer ' + signAccessToken(id) });
+  const auth = (id: string) => ({ Authorization: 'Bearer ' + signAccessToken(id,'fixture-family-'+id) });
   let checks = 0;
   const eq = (actual: unknown, expected: unknown) => { assert.equal(actual, expected); checks++; };
   const ok = (value: unknown) => { assert.ok(value); checks++; };
@@ -36,6 +36,7 @@ async function main() {
       const user=await prisma.user.create({data:{id,email:options.email??id+'@fixture.invalid',passwordHash:'!synthetic-only',emailVerified:options.verified!==false,ageConfirmedAt:options.age===false?null:new Date(),
         ...(options.noProfile?{}:{profile:{create:{displayName:id,bio:options.incomplete?'short':'A fully synthetic example member biography',birthDate:options.dob??new Date('1990-01-01'),gender:options.gender??'WOMAN',lookingFor:options.gender==='MAN'?'WOMEN':'MEN',city:'Fixture city',profileCompletedAt:new Date()}},
           photos:{create:{url:options.photoUrl??'https://example.invalid/fixture.jpg',position:0,status:options.photoStatus??'APPROVED'}},prompts:{create:{question:'Example?',answer:'Synthetic answer'}}}),
+        refreshTokens:{create:{familyId:'fixture-family-'+id,tokenHash:'fixture-token-'+id,expiresAt:new Date(Date.now()+3600000)}},
         tosAcceptances:{create:[{tosVersionId:options.stale?old.id:tos.id,type:'tos',version:options.stale?old.version:tos.version},{tosVersionId:privacy.id,type:'privacy',version:privacy.version}]}
       }});
       if(!options.noProfile)await prisma.userInterest.createMany({data:interests.map(i=>({userId:id,interestId:i.id}))});

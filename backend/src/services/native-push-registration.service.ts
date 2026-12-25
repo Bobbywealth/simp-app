@@ -1,5 +1,7 @@
 import { prisma } from '../config/db.js';
 import { AppError } from '../utils/errors.js';
+import { lockSessionUser, lockSessionFamily, revokeFamilyRowsLocked } from './session-revocation.service.js';
+import { activeFamilyWhere, disconnectSessionFamily } from './session-access.service.js';
 
 type NativeInput = {
   token: string;
@@ -15,9 +17,10 @@ export async function registerNativePushToken(userId: string, familyId: string |
   if (input.expectedUserId && input.expectedUserId !== userId) throw new AppError('push_account_changed', 409, 'The active account changed.');
   if (!familyId) throw new AppError('invalid_token', 401, 'Sign in again to register this device.');
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'push-session:' + familyId}))`;
+    await lockSessionUser(tx,userId);
+    await lockSessionFamily(tx,familyId);
     const session = await tx.refreshToken.findFirst({
-      where: { userId, familyId, revokedAt: null, expiresAt: { gt: new Date() } },
+      where: { ...activeFamilyWhere(userId,familyId), user: { status:'ACTIVE',deletedAt:null } },
       select: { deviceId: true, platform: true },
     });
     if (!session || !session.deviceId || session.platform !== input.platform || (input.deviceId && input.deviceId !== session.deviceId)) {
@@ -47,25 +50,15 @@ export async function registerNativePushToken(userId: string, familyId: string |
 /** Revoke the refresh family and this authenticated native device's tokens
  * in one transaction. A concurrent registration shares the family lock. */
 export async function revokeSessionAndNativePush(tokenHash: string) {
-  await prisma.$transaction(async (tx) => {
-    const session = await tx.refreshToken.findUnique({
-      where: { tokenHash },
-      select: { userId: true, familyId: true, deviceId: true, platform: true, revokedAt: true, expiresAt: true, replacedById: true },
-    });
-    if (!session || session.expiresAt <= new Date()) return;
-    // A just-rotated token may be in flight from this device; a historical
-    // revoked token cannot indefinitely disable a newer session.
-    if (session.revokedAt && (!session.replacedById || Date.now() - session.revokedAt.getTime() > 15_000)) return;
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'push-session:' + session.familyId}))`;
-    await tx.refreshToken.updateMany({
-      where: { userId: session.userId, familyId: session.familyId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    if (session.deviceId && session.platform !== 'WEB') {
-      await tx.pushToken.updateMany({
-        where: { userId: session.userId, deviceId: session.deviceId, platform: session.platform },
-        data: { active: false },
-      });
-    }
+  const result=await prisma.$transaction(async(tx)=>{
+    const initial=await tx.refreshToken.findUnique({where:{tokenHash},select:{userId:true}});
+    if(!initial)return null;
+    await lockSessionUser(tx,initial.userId);
+    const session=await tx.refreshToken.findUnique({where:{tokenHash}});
+    if(!session||session.userId!==initial.userId||session.expiresAt<=new Date()||session.reuseDetectedAt)return null;
+    if(session.revokedAt&&(!session.replacedById||Date.now()-session.revokedAt.getTime()>30_000))return null;
+    await revokeFamilyRowsLocked(tx,session.userId,{onlyFamily:session.familyId});
+    return {userId:session.userId,familyId:session.familyId};
   });
+  if(result)disconnectSessionFamily(result.userId,result.familyId);
 }

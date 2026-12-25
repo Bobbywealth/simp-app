@@ -7,6 +7,8 @@ import {
   requireRole,
   type AuthedRequest,
 } from "../middleware/auth.js";
+import { lockSessionUser, revokeFamilyRowsLocked } from '../services/session-revocation.service.js';
+import { disconnectUserSessions } from '../services/session-access.service.js';
 import { AppError } from "../utils/errors.js";
 import crypto from "node:crypto";
 import { notify } from "../services/notification.service.js";
@@ -100,10 +102,8 @@ adminOperationsRouter.post(
           "Only a Super Admin can manage this account.",
         );
       const result = await prisma.$transaction(async (tx) => {
-        const result = await tx.refreshToken.updateMany({
-          where: { userId: target.id, revokedAt: null },
-          data: { revokedAt: new Date() },
-        });
+        await lockSessionUser(tx,target.id);
+        const count = await revokeFamilyRowsLocked(tx,target.id);
         await tx.moderationAction.create({
           data: {
             moderatorId: req.userId!,
@@ -114,13 +114,13 @@ adminOperationsRouter.post(
             metadata: { operation: "REVOKE_SESSIONS" },
           },
         });
-        return result;
+        return count;
       });
+      disconnectUserSessions(target.id);
       res.json({
         ok: true,
-        revoked: result.count,
-        accessTokenNote:
-          "Existing access tokens expire within the configured access-token lifetime.",
+        revoked: result,
+        accessTokenNote: "Revoked session families cannot authenticate new requests.",
       });
     } catch (e) {
       next(e);

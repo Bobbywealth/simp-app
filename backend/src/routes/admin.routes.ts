@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, requireRole, invalidateUserAuthCache, type AuthedRequest } from '../middleware/auth.js';
+import { lockSessionUser, revokeFamilyRowsLocked } from '../services/session-revocation.service.js';
 import { deleteStoredPhoto } from '../services/photo.service.js';
 import { deleteVerificationSelfie } from '../services/verification.service.js';
 import { cloudinaryDeliveryUrl, cloudinarySignedDeliveryUrl } from '../services/cloudinary.service.js';
@@ -124,6 +125,7 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
       for (const stream of streams) { await deleteRoomForModeration(stream.id); await stopRecording(stream.id, stream.recordingEgressId); }
     }
     await prisma.$transaction(async (tx) => {
+      await lockSessionUser(tx,target.id);
       await tx.user.update({
         where: { id: target.id },
         data: {
@@ -136,10 +138,7 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
       });
       if (input.status !== 'ACTIVE') {
         await Promise.all([
-          tx.refreshToken.updateMany({
-            where: { userId: target.id, revokedAt: null },
-            data: { revokedAt: new Date() },
-          }),
+          revokeFamilyRowsLocked(tx,target.id),
           tx.match.updateMany({
             where: {
               isActive: true,

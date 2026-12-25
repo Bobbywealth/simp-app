@@ -1,0 +1,65 @@
+/** Disposable local API regression fixture; no real accounts or providers. */
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import crypto from 'node:crypto';
+import jwt from 'jsonwebtoken';
+const dsn=new URL(process.env.DATABASE_URL??'invalid:');
+if(process.env.NODE_ENV!=='test'||!['127.0.0.1','localhost','::1','[::1]'].includes(dsn.hostname)||dsn.pathname!=='/simp_session_test'||process.env.SENTRY_DSN||process.env.ANALYTICS_ENDPOINT||process.env.LIVEKIT_URL||process.env.PUSH_PROVIDER!=='disabled'||process.env.EMAIL_PROVIDER!=='disabled')throw new Error('Isolated synthetic fixture only');
+async function main(){
+ const {prisma}=await import('../src/config/db.js');const {createApp}=await import('../src/app.js');const {hashPassword}=await import('../src/utils/password.js');const {createAuthActionToken}=await import('../src/services/auth-token.service.js');const {signAccessToken,verifyAccessToken}=await import('../src/utils/jwt.js');
+ const app=createApp(),api=request(app);const password='Fixture-Only-123!';const hash=await hashPassword(password);let checks=0,ip=1;
+ const eq=(a:unknown,b:unknown)=>{assert.equal(a,b);checks++};const ok=(a:unknown)=>{assert.ok(a);checks++};
+ const auth=(t:{accessToken:string})=>({Authorization:'Bearer '+t.accessToken});
+ const syntheticIp=()=>({'X-Forwarded-For':'198.51.100.'+(ip++%250+1)});
+ const mk=async(id:string,role:'USER'|'ADMIN'='USER')=>prisma.user.create({data:{id,email:id+'@fixture.invalid',passwordHash:hash,emailVerified:true,role}});
+ const loginCall=(id:string,pass=password)=>api.post('/auth/login').set(syntheticIp()).send({email:id+'@fixture.invalid',password:pass,device:{platform:'IOS',deviceId:'fixture-'+id}});
+ const login=async(id:string,pass=password)=>{const r=await loginCall(id,pass);assert.equal(r.status,200,JSON.stringify({error:r.body.error,message:r.body.message}));checks++;return r.body};
+ const refresh=async(t:{refreshToken:string})=>{const r=await api.post('/auth/refresh').set(syntheticIp()).send({refreshToken:t.refreshToken,device:{platform:'IOS',deviceId:'fixture-device'}});return {status:r.status,body:r.body}};
+ const me=async(t:{accessToken:string})=>(await api.get('/auth/me').set(auth(t))).status;
+ const active=async(id:string)=>prisma.refreshToken.count({where:{userId:id,revokedAt:null,reuseDetectedAt:null,expiresAt:{gt:new Date()}}});
+ const reset=async(id:string,newPassword='Changed-Fixture-123!')=>{const token=await createAuthActionToken(id,'PASSWORD_RESET',600000);return api.post('/auth/reset-password').set(syntheticIp()).send({token,password:newPassword})};
+ try{
+  eq(await prisma.user.count(),0);
+  await mk('logout-all');const a=await login('logout-all'),rotated=await refresh(a);eq(rotated.status,200);eq(await me(rotated.body),200);
+  eq((await api.post('/auth/logout-all').set(auth(rotated.body))).status,200);eq(await me(rotated.body),401);eq((await refresh(a)).status,401);eq(await active('logout-all'),0);
+  await mk('reset');const b=await login('reset'),br=await refresh(b);eq(br.status,200);
+  await createAuthActionToken('reset','APPLE_ACCOUNT_MERGE',600000);
+  eq((await reset('reset')).status,200);eq(await prisma.authActionToken.count({where:{userId:'reset',type:'APPLE_ACCOUNT_MERGE',usedAt:null}}),0);eq(await me(br.body),401);eq((await refresh(b)).status,401);eq(await active('reset'),0);eq((await loginCall('reset')).status,401);eq(await me(await login('reset','Changed-Fixture-123!')),200);
+  await mk('single');const c=await login('single');const [cr,sibling]=await Promise.all([refresh(c),refresh(c)]);eq(cr.status,200);eq(sibling.status,200);eq(await active('single'),2);
+  eq((await api.post('/auth/logout').send({refreshToken:cr.body.refreshToken})).status,204);eq(await me(cr.body),401);eq(await me(sibling.body),401);eq((await refresh(sibling.body)).status,401);eq(await active('single'),0);
+  await mk('revoked');const d=await login('revoked'),dr=await refresh(d);eq(dr.status,200);const other=await login('revoked');
+  const sessions=await api.get('/auth/sessions').set(auth(other));eq(sessions.status,200);const target=sessions.body.sessions.find((x:any)=>!x.current);ok(target);
+  eq((await api.delete('/auth/sessions/'+target.id).set(auth(other))).status,200);eq(await me(dr.body),401);eq((await refresh(d)).status,401);eq(await me(other),200);eq(await active('revoked'),1);
+  await mk('delete');const del=await login('delete');eq(await me(del),200);
+  eq((await api.delete('/account/me').set(auth(del)).send({confirm:'DELETE',password})).status,200);eq(await me(del),401);eq((await api.patch('/users/me/presence').set(auth(del)).send({status:'online'})).status,401);eq(await active('delete'),0);
+  await mk('admin','ADMIN');const admin=await login('admin');eq((await api.get('/admin/users').set(auth(admin))).status,200);await prisma.user.update({where:{id:'admin'},data:{role:'USER'}});eq((await api.get('/admin/users').set(auth(admin))).status,403);
+  await mk('admin2','ADMIN');const admin2=await login('admin2');await mk('ban');const ban=await login('ban'),banRot=await refresh(ban);eq(banRot.status,200);
+  eq((await api.patch('/admin/users/ban/status').set(auth(admin2)).send({status:'BANNED',reason:'Synthetic moderation'})).status,200);eq(await me(banRot.body),403);
+  eq((await api.patch('/admin/users/ban/status').set(auth(admin2)).send({status:'ACTIVE',reason:'Synthetic restore'})).status,200);eq(await me(banRot.body),401);eq((await refresh(ban)).status,401);eq(await active('ban'),0);
+  await mk('admin-revoke');const ar=await login('admin-revoke'),arr=await refresh(ar);eq(arr.status,200);
+  eq((await api.post('/admin/users/admin-revoke/revoke-sessions').set(auth(admin2)).send({reason:'Synthetic revoke'})).status,200);eq(await me(arr.body),401);eq((await refresh(ar)).status,401);
+  await mk('change');const current=await login('change'),otherChange=await login('change');
+  eq((await api.post('/auth/change-password').set(auth(current)).send({currentPassword:password,newPassword:'Changed-Fixture-123!',confirmPassword:'Changed-Fixture-123!',revokeOtherSessions:true})).status,200);
+  eq(await me(current),200);eq(await me(otherChange),401);eq((await refresh(otherChange)).status,401);eq(await active('change'),1);
+  await mk('keep');const keep=await login('keep'),keepOther=await login('keep');
+  eq((await api.post('/auth/change-password').set(auth(keep)).send({currentPassword:password,newPassword:'Changed-Fixture-123!',confirmPassword:'Changed-Fixture-123!',revokeOtherSessions:false})).status,200);eq(await me(keepOther),200);
+  await mk('race-logout');const rl=await login('race-logout'),rr=await refresh(rl);eq(rr.status,200);
+  const [rlResult,logoutResult]=await Promise.all([refresh(rl),api.post('/auth/logout-all').set(auth(rr.body))]);eq(logoutResult.status,200);ok([200,401].includes(rlResult.status));eq(await active('race-logout'),0);if(rlResult.status===200)eq(await me(rlResult.body),401);
+  await mk('race-reset');const r0=await login('race-reset'),r1=await refresh(r0);eq(r1.status,200);
+  const [graceResult,resetResult]=await Promise.all([refresh(r0),reset('race-reset')]);eq(resetResult.status,200);ok([200,401].includes(graceResult.status));eq(await active('race-reset'),0);if(graceResult.status===200)eq(await me(graceResult.body),401);
+  await mk('race-login');const [oldLogin,resetLogin]=await Promise.all([loginCall('race-login'),reset('race-login')]);eq(resetLogin.status,200);ok([200,401].includes(oldLogin.status));eq(await active('race-login'),0);if(oldLogin.status===200)eq(await me(oldLogin.body),401);
+  await mk('native');const native=await login('native'),native2=await login('native');
+  const registration=await api.post('/users/me/push-tokens').set(auth(native)).send({token:'fixture-native-token-not-provider',expectedUserId:'native',platform:'IOS',deviceId:'fixture-native'});eq(registration.status,201);
+  eq((await api.post('/auth/logout').send({refreshToken:native.refreshToken})).status,204);
+  eq((await prisma.pushToken.findUniqueOrThrow({where:{id:registration.body.id}})).active,true);eq(await me(native2),200);
+  eq((await api.post('/users/me/push-tokens').set(auth(native)).send({token:'fixture-native-token-not-provider',platform:'IOS',deviceId:'fixture-native'})).status,401);
+  eq((await api.post('/auth/logout-all').set(auth(native2))).status,200);eq((await prisma.pushToken.findUniqueOrThrow({where:{id:registration.body.id}})).active,false);
+  await mk('legacy');const legacyToken=jwt.sign({sub:'legacy',typ:'refresh',jti:'synthetic-legacy-token'},process.env.JWT_REFRESH_SECRET!,{expiresIn:'1h'});
+  await prisma.refreshToken.create({data:{userId:'legacy',familyId:'fixture-legacy-family',tokenHash:crypto.createHash('sha256').update(legacyToken).digest('hex'),expiresAt:new Date(Date.now()+3600000)}});
+  eq(await me({accessToken:signAccessToken('legacy')}),401);
+  const legacy=await refresh({refreshToken:legacyToken});eq(legacy.status,200);eq(verifyAccessToken(legacy.body.accessToken).sid,'fixture-legacy-family');eq(await me(legacy.body),200);
+  eq(await me({accessToken:signAccessToken('legacy',verifyAccessToken(current.accessToken).sid)}),401);
+  console.log(JSON.stringify({fixture:'session-revocation',checks,passed:true}));
+ }finally{await prisma.$disconnect()}
+}
+main().catch(e=>{console.error(e?.stack??e);process.exitCode=1});

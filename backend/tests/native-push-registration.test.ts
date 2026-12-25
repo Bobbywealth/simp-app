@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({
-  lock: vi.fn(), session: vi.fn(), sessionByHash: vi.fn(), revoke: vi.fn(), upsert: vi.fn(), update: vi.fn(), deactivate: vi.fn(), transaction: vi.fn(),
+  lock: vi.fn(), userLock: vi.fn(), families: vi.fn(), session: vi.fn(), sessionByHash: vi.fn(), revoke: vi.fn(), upsert: vi.fn(), update: vi.fn(), deactivate: vi.fn(), transaction: vi.fn(),
 }));
 vi.mock('../src/config/db.js', () => ({ prisma: { $transaction: f.transaction } }));
 const { registerNativePushToken, revokeSessionAndNativePush } = await import('../src/services/native-push-registration.service.js');
@@ -8,11 +8,13 @@ const token = { token: 'synthetic-fcm-token', platform: 'IOS' as const, deviceId
 beforeEach(() => {
   vi.resetAllMocks();
   f.session.mockResolvedValue({ platform: 'IOS', deviceId: 'device-one' });
+  f.families.mockResolvedValue([{familyId:'family-one',deviceId:'device-one',platform:'IOS'}]);
+  f.revoke.mockResolvedValue({count:1});
   f.sessionByHash.mockResolvedValue({ userId: 'member-one', familyId: 'family-one', deviceId: 'device-one', platform: 'IOS', revokedAt: null, expiresAt: new Date(Date.now() + 60_000), replacedById: null });
   f.upsert.mockResolvedValue({ id: 'push-id', userId: 'member-one' });
   f.update.mockResolvedValue({ id: 'push-id', active: true });
   f.transaction.mockImplementation(async (cb) => cb({
-    $executeRaw: f.lock, refreshToken: { findFirst: f.session, findUnique: f.sessionByHash, updateMany: f.revoke },
+    $executeRaw: f.lock, $queryRaw: f.userLock, refreshToken: { findFirst: f.session, findUnique: f.sessionByHash, findMany:f.families, updateMany: f.revoke },
     pushToken: { upsert: f.upsert, update: f.update, updateMany: f.deactivate },
   }));
 });
@@ -47,16 +49,25 @@ it('activates only this account and device and deactivates previous provider tok
 });
 
 it('logout takes the same family lock and deactivates just the authenticating device before returning', async () => {
+  f.session.mockResolvedValue(null);
   await revokeSessionAndNativePush('synthetic-token-hash');
+  expect(f.userLock).toHaveBeenCalled();
   expect(f.lock.mock.calls[0]?.[1]).toBe('push-session:family-one');
-  expect(f.revoke).toHaveBeenCalledWith({ where: { userId: 'member-one', familyId: 'family-one', revokedAt: null }, data: { revokedAt: expect.any(Date) } });
-  expect(f.deactivate).toHaveBeenCalledExactlyOnceWith({ where: { userId: 'member-one', deviceId: 'device-one', platform: 'IOS' }, data: { active: false } });
+  expect(f.revoke).toHaveBeenCalledWith({ where: { userId: 'member-one', familyId: 'family-one', revokedAt: null }, data: { revokedAt: expect.any(Date), reuseDetectedAt: expect.any(Date) } });
+  expect(f.deactivate).toHaveBeenCalledExactlyOnceWith({ where: { userId: 'member-one', deviceId: 'device-one', platform: 'IOS', active:true }, data: { active: false } });
 });
 it('does not revoke with unknown or historical stale logout tokens', async () => {
-  f.sessionByHash.mockResolvedValueOnce(null).mockResolvedValueOnce({ revokedAt: new Date(Date.now() - 60000), expiresAt: new Date(Date.now() + 60000), replacedById: 'old-rotation' });
+  const stale={userId:'member-one',familyId:'family-one',revokedAt:new Date(Date.now()-60000),expiresAt:new Date(Date.now()+60000),replacedById:'old-rotation'};
+  f.sessionByHash.mockResolvedValueOnce(null).mockResolvedValueOnce(stale).mockResolvedValueOnce(stale);
   await revokeSessionAndNativePush('missing-token-hash');
   await revokeSessionAndNativePush('old-token-hash');
   expect(f.lock).not.toHaveBeenCalled();
   expect(f.revoke).not.toHaveBeenCalled();
+  expect(f.deactivate).not.toHaveBeenCalled();
+});
+
+it('preserves a native token if another current family on the same device survives', async()=>{
+  await revokeSessionAndNativePush('synthetic-token-hash');
+  expect(f.revoke).toHaveBeenCalledTimes(2);
   expect(f.deactivate).not.toHaveBeenCalled();
 });

@@ -9,6 +9,8 @@ import { hashPassword, verifyPassword } from '../utils/password.js';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { revokeSessionAndNativePush } from './native-push-registration.service.js';
+import { lockSessionUser, revokeFamilyRowsLocked } from './session-revocation.service.js';
+import { activeFamilyWhere, disconnectSessionFamily, disconnectUserSessions } from './session-access.service.js';
 import { verifyAppleIdentityToken } from './apple-auth.service.js';
 import {
   signAccessToken,
@@ -117,171 +119,79 @@ export async function login(input: LoginInput, context: SessionContext = {}) {
     await verifyPassword(input.password, DUMMY_PASSWORD_HASH).catch(() => false);
     throw new AuthError('invalid_credentials', 401, 'Invalid email or password.');
   }
-
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    throw new AuthError(
-      'account_temporarily_locked',
-      429,
-      'Too many failed attempts. Try again in a few minutes.',
-    );
-  }
-
+  if (user.lockedUntil && user.lockedUntil > new Date()) throw new AuthError('account_temporarily_locked',429,'Too many failed attempts. Try again in a few minutes.');
   const valid = await verifyPassword(input.password, user.passwordHash);
-  if (!valid) {
-    const attempts = user.failedLoginAttempts + 1;
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        failedLoginAttempts: attempts >= 5 ? 0 : attempts,
-        lockedUntil: attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1_000) : null,
-      },
-    });
-    throw new AuthError('invalid_credentials', 401, 'Invalid email or password.');
-  }
-
-  assertAccountCanAuthenticate(user);
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      status:
-        user.status === 'SUSPENDED' && user.suspendedUntil && user.suspendedUntil <= new Date()
-          ? 'ACTIVE'
-          : user.status,
-      suspendedUntil:
-        user.status === 'SUSPENDED' && user.suspendedUntil && user.suspendedUntil <= new Date()
-          ? null
-          : user.suspendedUntil,
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-    },
+  const result = await prisma.$transaction(async (tx) => {
+    await lockSessionUser(tx,user.id);
+    const current = await tx.user.findUnique({where:{id:user.id}});
+    // A password reset/change that won the lock invalidates the prior
+    // expensive password verification; never create a post-reset session.
+    if (!current || current.passwordHash !== user.passwordHash || current.email !== input.email) {
+      return {ok:false,error:new AuthError('invalid_credentials',401,'Invalid email or password.')} as const;
+    }
+    if (current.lockedUntil && current.lockedUntil > new Date()) return {ok:false,error:new AuthError('account_temporarily_locked',429,'Too many failed attempts. Try again in a few minutes.')} as const;
+    if (!valid) {
+      const attempts=current.failedLoginAttempts+1;
+      await tx.user.update({where:{id:current.id},data:{failedLoginAttempts:attempts>=5?0:attempts,lockedUntil:attempts>=5?new Date(Date.now()+15*60_000):null}});
+      return {ok:false,error:new AuthError('invalid_credentials',401,'Invalid email or password.')} as const;
+    }
+    assertAccountCanAuthenticate(current);
+    const expiredSuspension=current.status==='SUSPENDED'&&current.suspendedUntil&&current.suspendedUntil<=new Date();
+    await tx.user.update({where:{id:current.id},data:{status:expiredSuspension?'ACTIVE':current.status,suspendedUntil:expiredSuspension?null:current.suspendedUntil,failedLoginAttempts:0,lockedUntil:null}});
+    const tokens=await issueTokensLocked(tx,current.id,{...context,device:input.device??context.device});
+    return {ok:true,tokens} as const;
   });
-
-  return issueTokens(user.id, { ...context, device: input.device ?? context.device });
+  if(!result.ok)throw result.error;
+  return result.tokens;
 }
 
 export async function refresh(refreshToken: string, context: SessionContext = {}) {
-  try {
-    return await refreshOnce(refreshToken, context);
-  } catch (error) {
-    if (error instanceof AuthError && error.code === 'refresh_rotation_race') {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      return refreshOnce(refreshToken, context);
-    }
-    throw error;
-  }
-}
-
-async function refreshOnce(refreshToken: string, context: SessionContext = {}) {
   let claims;
-  try {
-    claims = verifyRefreshToken(refreshToken);
-  } catch {
-    throw new AuthError('invalid_refresh_token', 401, 'Your session has expired.');
-  }
-  if (claims.typ !== 'refresh') {
-    throw new AuthError('invalid_refresh_token', 401, 'Your session has expired.');
-  }
-
-  const tokenHash = hashToken(refreshToken);
-  const stored = await prisma.refreshToken.findUnique({
-    where: { tokenHash },
-    include: { user: true },
-  });
-  const familyId = stored?.familyId ?? claims.sid;
-
-  // Grace window: a token rotated moments ago is almost always a legitimate
-  // concurrent refresh (two tabs, reload, app resume), not theft. Issue a new
-  // sibling token in the same family instead of revoking the whole session.
-  const ROTATION_GRACE_MS = 30_000;
-  if (
-    stored &&
-    stored.revokedAt &&
-    stored.replacedById &&
-    !stored.reuseDetectedAt &&
-    Date.now() - stored.revokedAt.getTime() < ROTATION_GRACE_MS &&
-    stored.expiresAt > new Date() &&
-    stored.userId === claims.sub
-  ) {
-    assertAccountCanAuthenticate(stored.user);
-    const graceRefreshToken = signRefreshToken(stored.userId, crypto.randomUUID(), stored.familyId);
-    await prisma.refreshToken.create({
-      data: {
-        id: crypto.randomUUID(),
-        userId: stored.userId,
-        familyId: stored.familyId,
-        tokenHash: hashToken(graceRefreshToken),
-        expiresAt: new Date(Date.now() + refreshTtlMs()),
-        deviceId: stored.deviceId,
-        deviceName: stored.deviceName,
-        platform: stored.platform,
-        ipHash: hashIp(context.ip) ?? stored.ipHash,
-        userAgent: context.userAgent?.slice(0, 500) ?? stored.userAgent,
-      },
-    });
-    return {
-      accessToken: signAccessToken(stored.userId, stored.familyId),
-      refreshToken: graceRefreshToken,
-    };
-  }
-
-  if (!stored || stored.revokedAt) {
-    if (familyId) {
-      await prisma.refreshToken.updateMany({
-        where: { familyId },
-        data: { revokedAt: new Date(), reuseDetectedAt: new Date() },
-      });
+  try { claims=verifyRefreshToken(refreshToken); } catch { throw new AuthError('invalid_refresh_token',401,'Your session has expired.'); }
+  if (claims.typ!=='refresh'||typeof claims.sub!=='string'||!claims.sub) throw new AuthError('invalid_refresh_token',401,'Your session has expired.');
+  const tokenHash=hashToken(refreshToken);
+  const result=await prisma.$transaction(async(tx)=>{
+    await lockSessionUser(tx,claims.sub);
+    const user=await tx.user.findUnique({where:{id:claims.sub}});
+    if(!user)throw new AuthError('invalid_refresh_token',401,'Your session has expired.');
+    assertAccountCanAuthenticate(user);
+    const stored=await tx.refreshToken.findUnique({where:{tokenHash}});
+    if(stored&&(stored.userId!==claims.sub||(claims.sid&&claims.sid!==stored.familyId)))throw new AuthError('invalid_refresh_token',401,'Your session has expired.');
+    const familyId=stored?.familyId??claims.sid;
+    const now=new Date();
+    if(stored&&stored.expiresAt<=now)throw new AuthError('invalid_refresh_token',401,'Your session has expired.');
+    const grace=Boolean(stored&&stored.revokedAt&&stored.replacedById&&!stored.reuseDetectedAt&&now.getTime()-stored.revokedAt.getTime()<30_000);
+    if(!stored||stored.revokedAt){
+      // Concurrent rotation can use the grace path only while this exact
+      // family remains live under the same account lock. Explicit revoke,
+      // reset, ban or logout cannot be undone by an old ancestor.
+      const active=grace&&familyId?await tx.refreshToken.findFirst({where:activeFamilyWhere(claims.sub,familyId,now),select:{id:true}}):null;
+      if(!stored||!active){
+        if(familyId)await revokeFamilyRowsLocked(tx,claims.sub,{onlyFamily:familyId});
+        return {ok:false,familyId} as const;
+      }
+    } else if(stored.reuseDetectedAt){
+      await revokeFamilyRowsLocked(tx,claims.sub,{onlyFamily:stored.familyId});
+      return {ok:false,familyId:stored.familyId} as const;
     }
-    throw new AuthError(
-      'refresh_token_reused',
-      401,
-      'This session was revoked. Please sign in again.',
-    );
-  }
-  if (stored.expiresAt <= new Date() || stored.userId !== claims.sub) {
-    throw new AuthError('invalid_refresh_token', 401, 'Your session has expired.');
-  }
-
-  assertAccountCanAuthenticate(stored.user);
-  const nextId = crypto.randomUUID();
-  const nextJti = crypto.randomUUID();
-  const nextRefreshToken = signRefreshToken(stored.userId, nextJti, stored.familyId);
-  const nextTokenHash = hashToken(nextRefreshToken);
-  const now = new Date();
-
-  await prisma.$transaction(async (tx) => {
-    // Race condition guard: if another request rotated the token first, updateMany
-    // will not match (count !== 1). We detect this and revoke the entire family
-    // to prevent token reuse attacks.
-    const revoked = await tx.refreshToken.updateMany({
-      where: { id: stored.id, revokedAt: null },
-      data: { revokedAt: now, replacedById: nextId, lastUsedAt: now },
-    });
-    if (revoked.count !== 1) {
-      // Lost a concurrent rotation by milliseconds: not theft. Signal the
-      // caller to re-enter via the grace path instead of killing the family.
-      throw new AuthError('refresh_rotation_race', 409, 'Refresh already in progress.');
+    if(!stored)throw new AuthError('invalid_refresh_token',401,'Your session has expired.');
+    const nextId=crypto.randomUUID(),nextRefreshToken=signRefreshToken(stored.userId,crypto.randomUUID(),stored.familyId);
+    if(!grace){
+      const rotated=await tx.refreshToken.updateMany({where:{id:stored.id,userId:claims.sub,revokedAt:null,reuseDetectedAt:null},data:{revokedAt:now,replacedById:nextId,lastUsedAt:now}});
+      if(rotated.count!==1)throw new AuthError('refresh_rotation_race',409,'Refresh already in progress.');
     }
-
-    await tx.refreshToken.create({
-      data: {
-        id: nextId,
-        userId: stored.userId,
-        familyId: stored.familyId,
-        tokenHash: nextTokenHash,
-        expiresAt: new Date(Date.now() + refreshTtlMs()),
-        deviceId: context.device?.deviceId ?? stored.deviceId,
-        deviceName: context.device?.deviceName ?? stored.deviceName,
-        platform: (context.device?.platform ?? stored.platform) as PushPlatform,
-        ipHash: hashIp(context.ip) ?? stored.ipHash,
-        userAgent: context.userAgent?.slice(0, 500) ?? stored.userAgent,
-      },
-    });
+    await tx.refreshToken.create({data:{id:nextId,userId:stored.userId,familyId:stored.familyId,tokenHash:hashToken(nextRefreshToken),expiresAt:new Date(now.getTime()+refreshTtlMs()),
+      deviceId:grace?stored.deviceId:context.device?.deviceId??stored.deviceId,
+      deviceName:grace?stored.deviceName:context.device?.deviceName??stored.deviceName,
+      platform:grace?stored.platform:(context.device?.platform??stored.platform) as PushPlatform,
+      ipHash:hashIp(context.ip)??stored.ipHash,userAgent:context.userAgent?.slice(0,500)??stored.userAgent}});
+    return {ok:true,accessToken:signAccessToken(stored.userId,stored.familyId),refreshToken:nextRefreshToken} as const;
   });
-
-  return {
-    accessToken: signAccessToken(stored.userId, stored.familyId),
-    refreshToken: nextRefreshToken,
-  };
+  if(!result.ok){
+    if(result.familyId)disconnectSessionFamily(claims.sub,result.familyId);
+    throw new AuthError('refresh_token_reused',401,'This session was revoked. Please sign in again.');
+  }
+  return {accessToken:result.accessToken,refreshToken:result.refreshToken};
 }
 
 export async function logout(refreshToken: string) {
@@ -289,37 +199,28 @@ export async function logout(refreshToken: string) {
 }
 
 export async function logoutAll(userId: string) {
-  await prisma.refreshToken.updateMany({
-    where: { userId, revokedAt: null },
-    data: { revokedAt: new Date() },
+  await prisma.$transaction(async(tx)=>{
+    await lockSessionUser(tx,userId);
+    await revokeFamilyRowsLocked(tx,userId);
   });
+  disconnectUserSessions(userId);
 }
 
 export async function listSessions(userId: string, currentFamilyId?: string) {
-  const sessions = await prisma.refreshToken.findMany({
-    where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
-    orderBy: { lastUsedAt: 'desc' },
+  const sessions=await prisma.refreshToken.findMany({
+    where:{userId,revokedAt:null,reuseDetectedAt:null,expiresAt:{gt:new Date()}},
+    orderBy:{lastUsedAt:'desc'},distinct:['familyId'],
   });
-  return sessions.map((session) => ({
-    id: session.familyId,
-    deviceId: session.deviceId,
-    deviceName: session.deviceName,
-    platform: session.platform,
-    createdAt: session.createdAt,
-    lastUsedAt: session.lastUsedAt,
-    expiresAt: session.expiresAt,
-    current: session.familyId === currentFamilyId,
-  }));
+  return sessions.map(session=>({id:session.familyId,deviceId:session.deviceId,deviceName:session.deviceName,platform:session.platform,createdAt:session.createdAt,lastUsedAt:session.lastUsedAt,expiresAt:session.expiresAt,current:session.familyId===currentFamilyId}));
 }
 
 export async function revokeSession(userId: string, familyId: string) {
-  const result = await prisma.refreshToken.updateMany({
-    where: { userId, familyId, revokedAt: null },
-    data: { revokedAt: new Date() },
+  const count=await prisma.$transaction(async(tx)=>{
+    await lockSessionUser(tx,userId);
+    return revokeFamilyRowsLocked(tx,userId,{onlyFamily:familyId});
   });
-  if (result.count === 0) {
-    throw new AuthError('session_not_found', 404, 'That session is no longer active.');
-  }
+  if(count===0)throw new AuthError('session_not_found',404,'That session is no longer active.');
+  disconnectSessionFamily(userId,familyId);
 }
 
 export async function resendVerification(userId: string) {
@@ -357,69 +258,51 @@ export async function requestPasswordReset(email: string) {
 }
 
 export async function resetPassword(token: string, password: string) {
-  const passwordHash = await hashPassword(password);
-  await consumeAuthActionToken(token, 'PASSWORD_RESET', async (tx, userId) => {
-    await tx.user.update({
-      where: { id: userId },
-      data: { passwordHash, failedLoginAttempts: 0, lockedUntil: null },
-    });
-    await tx.refreshToken.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+  const passwordHash=await hashPassword(password);
+  const userId=await consumeAuthActionToken(token,'PASSWORD_RESET',async(tx,id)=>{
+    // consumeAuthActionToken holds User row lock for PASSWORD_RESET.
+    const user=await tx.user.findUnique({where:{id}});
+    if(!user)throw new AuthError('invalid_reset_token',400,'This link is invalid or has expired.');
+    assertAccountCanAuthenticate(user);
+    await tx.user.update({where:{id},data:{passwordHash,failedLoginAttempts:0,lockedUntil:null}});
+    await tx.authActionToken.updateMany({where:{userId:id,type:'APPLE_ACCOUNT_MERGE',usedAt:null},data:{usedAt:new Date()}});
+    await revokeFamilyRowsLocked(tx,id);
+    return id;
   });
+  disconnectUserSessions(userId);
 }
 
-export async function changePassword(
-  userId: string,
-  currentPassword: string,
-  newPassword: string,
-  revokeOtherSessions: boolean,
-  currentFamilyId?: string,
-) {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) {
-    throw new AuthError('invalid_current_password', 401, 'Current password is incorrect.');
-  }
-  const passwordHash = await hashPassword(newPassword);
-  await prisma.$transaction(async (tx) => {
-    await tx.user.update({ where: { id: userId }, data: { passwordHash } });
-    if (revokeOtherSessions) {
-      await tx.refreshToken.updateMany({
-        where: {
-          userId,
-          revokedAt: null,
-          ...(currentFamilyId ? { familyId: { not: currentFamilyId } } : {}),
-        },
-        data: { revokedAt: new Date() },
-      });
-    }
+export async function changePassword(userId: string,currentPassword: string,newPassword: string,revokeOtherSessions: boolean,currentFamilyId?: string) {
+  const user=await prisma.user.findUnique({where:{id:userId}});
+  if(!user||!(await verifyPassword(currentPassword,user.passwordHash)))throw new AuthError('invalid_current_password',401,'Current password is incorrect.');
+  const passwordHash=await hashPassword(newPassword);
+  await prisma.$transaction(async(tx)=>{
+    await lockSessionUser(tx,userId);
+    const current=await tx.user.findUnique({where:{id:userId}});
+    if(!current||current.passwordHash!==user.passwordHash)throw new AuthError('invalid_current_password',401,'Current password is incorrect.');
+    assertAccountCanAuthenticate(current);
+    if(!currentFamilyId||!await tx.refreshToken.findFirst({where:activeFamilyWhere(userId,currentFamilyId),select:{id:true}}))throw new AuthError('session_revoked',401,'Your session is no longer valid.');
+    await tx.user.update({where:{id:userId},data:{passwordHash}});
+    if(revokeOtherSessions)await revokeFamilyRowsLocked(tx,userId,{exceptFamily:currentFamilyId});
   });
+  if(revokeOtherSessions)disconnectUserSessions(userId,currentFamilyId);
 }
 
-async function issueTokens(userId: string, context: SessionContext = {}) {
-  const familyId = crypto.randomUUID();
-  const jti = crypto.randomUUID();
-  const refreshJwt = signRefreshToken(userId, jti, familyId);
+async function issueTokensLocked(tx: Prisma.TransactionClient,userId:string,context:SessionContext={}) {
+  const familyId=crypto.randomUUID(),jti=crypto.randomUUID(),refreshJwt=signRefreshToken(userId,jti,familyId);
+  await tx.refreshToken.create({data:{userId,familyId,tokenHash:hashToken(refreshJwt),expiresAt:new Date(Date.now()+refreshTtlMs()),deviceId:context.device?.deviceId,deviceName:context.device?.deviceName,platform:(context.device?.platform??'WEB') as PushPlatform,ipHash:hashIp(context.ip),userAgent:context.userAgent?.slice(0,500)}});
+  return {accessToken:signAccessToken(userId,familyId),refreshToken:refreshJwt};
+}
 
-  await prisma.refreshToken.create({
-    data: {
-      userId,
-      familyId,
-      tokenHash: hashToken(refreshJwt),
-      expiresAt: new Date(Date.now() + refreshTtlMs()),
-      deviceId: context.device?.deviceId,
-      deviceName: context.device?.deviceName,
-      platform: (context.device?.platform ?? 'WEB') as PushPlatform,
-      ipHash: hashIp(context.ip),
-      userAgent: context.userAgent?.slice(0, 500),
-    },
+async function issueTokens(userId:string,context:SessionContext={}) {
+  return prisma.$transaction(async(tx)=>{
+    await lockSessionUser(tx,userId);
+    const user=await tx.user.findUnique({where:{id:userId}});
+    if(!user)throw new AuthError('invalid_credentials',401,'Account unavailable.');
+    assertAccountCanAuthenticate(user);
+    if(user.status==='SUSPENDED'&&user.suspendedUntil&&user.suspendedUntil<=new Date())await tx.user.update({where:{id:userId},data:{status:'ACTIVE',suspendedUntil:null,statusReason:null}});
+    return issueTokensLocked(tx,userId,context);
   });
-
-  return {
-    accessToken: signAccessToken(userId, familyId),
-    refreshToken: refreshJwt,
-  };
 }
 
 /**

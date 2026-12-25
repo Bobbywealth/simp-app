@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { lockSessionUser } from '../services/session-revocation.service.js';
+import { activeFamilyWhere, disconnectUserSessions } from '../services/session-access.service.js';
 import { enqueueAssetDeletion } from '../services/asset-cleanup.service.js';
 import { deleteStoredPhoto } from '../services/photo.service.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
@@ -240,6 +242,9 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
     });
 
     await prisma.$transaction(async (tx) => {
+      await lockSessionUser(tx,userId);
+      const current=await tx.user.findUnique({where:{id:userId},select:{passwordHash:true,status:true}});
+      if(!current||current.status!=='ACTIVE'||current.passwordHash!==user.passwordHash||!req.sessionFamilyId||!await tx.refreshToken.findFirst({where:activeFamilyWhere(userId,req.sessionFamilyId),select:{id:true}}))throw new AppError('session_revoked',401,'Sign in again to confirm deletion.');
       await Promise.all([
         tx.report.updateMany({
           where: { reporterId: userId },
@@ -335,6 +340,7 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
       });
     }
     getRealtimeServer()?.to(`user:${userId}`).emit('account:deleted');
+    disconnectUserSessions(userId);
 
     // Notify guests of cancelled hosted experiences (push + realtime).
     for (const exp of hostedExperiences) {

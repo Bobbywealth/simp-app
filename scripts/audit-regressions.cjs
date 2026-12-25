@@ -426,11 +426,18 @@ function eligibleFixtureMember(id, email = id + "@example.invalid", overrides = 
     ...overrides,
   };
 }
+function sessionAccessModule(prisma) {
+  return source("backend/src/services/session-access.service.ts", {
+    "../config/db.js": { prisma }, "../utils/errors.js": errors,
+    "../sockets/realtime.js": { getRealtimeServer: () => null },
+  });
+}
 function memberEligibilityModules(prisma) {
   const service = source("backend/src/services/member-eligibility.service.ts", {
     "../config/db.js": { prisma }, "../utils/errors.js": errors,
     "../utils/demo-accounts.js": source("backend/src/utils/demo-accounts.ts"),
     "./photo-visibility.js": publicPhotoPolicy,
+    "./session-access.service.js": sessionAccessModule(prisma),
   });
   const middleware = source("backend/src/middleware/member-eligibility.ts", {
     "../services/member-eligibility.service.js": service, "../utils/errors.js": errors,
@@ -1186,9 +1193,43 @@ test("mobile Profile icon contains complete head and body paths", async () => {
 });
 
 // Admin suite: production route handlers, isolated in-memory databases/providers.
-const realAuth = source("backend/src/middleware/auth.ts", {
-  "../config/db.js": { prisma: {} },
-  "../utils/jwt.js": { verifyAccessToken: () => ({}) },
+function realAuthModule(prisma, claims = { typ: "access", sub: "member1", sid: "family1" }) {
+  return source("backend/src/middleware/auth.ts", {
+    "../config/db.js": { prisma },
+    "../utils/jwt.js": { verifyAccessToken: () => claims },
+    "../services/session-access.service.js": sessionAccessModule(prisma),
+    "../utils/errors.js": errors,
+  });
+}
+const realAuth = realAuthModule({});
+test("protected API rejects revoked session family on next request", async () => {
+  let active = true;
+  let query;
+  const auth = realAuthModule({ user: { findUnique: async (args) => {
+    query = args;
+    return { id: "member1", role: "USER", status: "ACTIVE", deletedAt: null, refreshTokens: active ? [{id: "token1"}] : [] };
+  } } });
+  const app = express();
+  app.get("/protected", auth.requireAuth, (req,res) => res.json({ id: req.userId, family: req.sessionFamilyId }));
+  const run = () => request(app).get("/protected").set("Authorization", "Bearer synthetic");
+  assert.deepEqual((await run()).body, { id: "member1", family: "family1" });
+  assert.equal(query.select.refreshTokens.where.userId, "member1");
+  assert.equal(query.select.refreshTokens.where.familyId, "family1");
+  assert.equal(query.select.refreshTokens.where.revokedAt, null);
+  assert.equal(query.select.refreshTokens.where.reuseDetectedAt, null);
+  assert.ok(query.select.refreshTokens.where.expiresAt.gt instanceof Date);
+  active = false;
+  const denied = await run();
+  assert.equal(denied.status, 401);
+  assert.equal(denied.body.error, "session_revoked");
+});
+test("protected API refuses legacy access token without a session family", async () => {
+  const auth = realAuthModule({}, {typ: "access", sub: "member1"});
+  const app = express();
+  app.get("/protected", auth.requireAuth, (_req,res) => res.status(204).end());
+  const denied = await request(app).get("/protected").set("Authorization", "Bearer synthetic");
+  assert.equal(denied.status, 401);
+  assert.equal(denied.body.error, "session_revoked");
 });
 function adminFixture(extra = {}, legacy = false) {
   const state = { writes: [], queries: [] };
@@ -1212,11 +1253,14 @@ function adminFixture(extra = {}, legacy = false) {
       },
     },
     refreshToken: {
+      findMany: async () => [{familyId:"family1",deviceId:"device1",platform:"IOS"}],
+      findFirst: async () => null,
       updateMany: async (args) => {
         state.writes.push(args);
         return { count: 2 };
       },
     },
+    pushToken: { updateMany: async (args) => { state.writes.push(args); return { count: 1 }; } },
     moderationAction: {
       create: async (args) => {
         state.writes.push(args);
@@ -1310,6 +1354,7 @@ function adminFixture(extra = {}, legacy = false) {
       },
     },
     $queryRaw: async () => [],
+    $executeRaw: async () => 1,
   };
   prisma.$transaction = async (fn) =>
     typeof fn === "function" ? fn(prisma) : Promise.all(fn);
@@ -1335,6 +1380,8 @@ function adminFixture(extra = {}, legacy = false) {
       },
     },
     "../middleware/auth.js": middleware,
+    "../services/session-revocation.service.js": source("backend/src/services/session-revocation.service.ts"),
+    "../services/session-access.service.js": sessionAccessModule(prisma),
     "../utils/errors.js": errors,
     "../services/photo.service.js": { deleteStoredPhoto: async () => {} },
     "../services/verification.service.js": {
@@ -1459,7 +1506,11 @@ test("session revocation persists an audit record", async () => {
     .send({ reason: "Security investigation" });
   assert.equal(r.status, 200);
   assert.equal(r.body.revoked, 2);
-  assert.equal(f.state.writes[1].data.metadata.operation, "REVOKE_SESSIONS");
+  const audit = f.state.writes.find((write) => write.data?.metadata?.operation === "REVOKE_SESSIONS");
+  assert.equal(audit.data.metadata.operation, "REVOKE_SESSIONS");
+  assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.data?.revokedAt instanceof Date && write.data?.reuseDetectedAt instanceof Date));
+  assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.revokedAt?.not === null && write.data?.reuseDetectedAt instanceof Date));
+  assert.ok(f.state.writes.some((write) => write.where?.userId === "member1" && write.where?.platform?.in?.includes("IOS") && write.data?.active === false));
 });
 test("admin cannot revoke a super-admin session", async () => {
   const f = adminFixture({ target: { role: "SUPER_ADMIN" } });
