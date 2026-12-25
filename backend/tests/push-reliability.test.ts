@@ -1,0 +1,64 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+
+const f = vi.hoisted(() => ({
+  env: { FIREBASE_SERVICE_ACCOUNT_JSON: '', VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '', VAPID_SUBJECT: 'mailto:test@example.invalid' },
+  getApps: vi.fn(() => []), init: vi.fn(), cert: vi.fn(),
+  send: vi.fn(), webSend: vi.fn(), webConfig: vi.fn(),
+  findMany: vi.fn(), updateMany: vi.fn(), error: vi.fn(), warn: vi.fn(),
+}));
+vi.mock('../src/config/env.js', () => ({ env: f.env }));
+vi.mock('../src/config/db.js', () => ({ prisma: { pushToken: { findMany: f.findMany, updateMany: f.updateMany } } }));
+vi.mock('../src/utils/logger.js', () => ({ logger: { error: f.error, warn: f.warn } }));
+vi.mock('firebase-admin/app', () => ({ cert: f.cert, initializeApp: f.init, getApps: f.getApps }));
+vi.mock('firebase-admin/messaging', () => ({ getMessaging: () => ({ send: f.send }) }));
+vi.mock('web-push', () => ({ default: { setVapidDetails: f.webConfig, sendNotification: f.webSend } }));
+const ios = { id: 'ios', platform: 'IOS', token: 'fake-token', endpoint: null, subscription: null };
+const web = { id: 'web', platform: 'WEB', token: 'fake-web', endpoint: 'https://example.invalid', subscription: {} };
+const payload = { title: 'Synthetic test', body: 'Synthetic test' };
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.resetAllMocks();
+  f.getApps.mockReturnValue([]);
+  f.env.FIREBASE_SERVICE_ACCOUNT_JSON = '';
+  f.env.VAPID_PUBLIC_KEY = '';
+  f.env.VAPID_PRIVATE_KEY = '';
+  f.findMany.mockResolvedValue([ios, web]);
+});
+
+async function service() { return import('../src/services/push.service.js'); }
+
+it('reports disabled when no provider is configured, even for zero recipients', async () => {
+  f.findMany.mockResolvedValue([]);
+  expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: false, sent: 0 });
+  expect(f.updateMany).not.toHaveBeenCalled();
+});
+
+it('still sends valid web notifications when Firebase credentials are malformed without deactivating native token', async () => {
+  f.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{invalid-sensitive-value';
+  f.env.VAPID_PUBLIC_KEY = 'test'; f.env.VAPID_PRIVATE_KEY = 'test';
+  const svc = await service();
+  expect(svc.pushProvider()).toBe('webpush');
+  expect(await svc.sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 1 });
+  expect(f.webSend).toHaveBeenCalledOnce();
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.updateMany).not.toHaveBeenCalled();
+  expect(f.error).toHaveBeenCalledWith({ event: 'firebase_configuration_failed' });
+});
+
+it('preserves web tokens when only Firebase is enabled', async () => {
+  f.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{}';
+  expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 1 });
+  expect(f.send).toHaveBeenCalledOnce();
+  expect(f.updateMany).not.toHaveBeenCalled();
+});
+
+it('deactivates only a definitively gone token, not transient delivery failures', async () => {
+  f.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{}';
+  f.env.VAPID_PUBLIC_KEY = 'test'; f.env.VAPID_PRIVATE_KEY = 'test';
+  f.send.mockRejectedValue({ code: 'messaging/registration-token-not-registered' });
+  f.webSend.mockRejectedValue({ statusCode: 503, message: 'sensitive endpoint' });
+  expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 0 });
+  expect(f.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['ios'] } }, data: { active: false } });
+  expect(f.warn).toHaveBeenCalledWith({ event: 'push_delivery_failed', provider: 'webpush', status: 503 });
+});
