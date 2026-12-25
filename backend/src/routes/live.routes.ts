@@ -13,10 +13,12 @@ import { REPORT_CATEGORIES } from './moderation.routes.js';
 import { trackAnalytics } from '../services/analytics.service.js';
 import {
   issueLiveToken,
-  startRecording,
+  livekitPublicConfig,
+  deleteRoomForModeration,
   stopRecording,
   deleteRoom,
 } from '../services/livekit.service.js';
+import { activatePendingBroadcast } from '../services/live-publication.service.js';
 
 export const liveRouter = Router();
 
@@ -116,7 +118,7 @@ liveRouter.get('/live/streams/:id', requireAuth, requireMemberEligibility, async
     const stream = await prisma.liveStream.findFirst({
       where: {
         id: req.params.id,
-        status: 'LIVE',
+        OR: [{ status: 'LIVE' }, { status: 'PENDING', broadcasterId: req.userId! }],
         broadcasterId: { notIn: blockedIds },
         broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email),
       },
@@ -150,6 +152,7 @@ liveRouter.post(
     try {
       const userId = req.userId!;
       const input = startStreamSchema.parse(req.body);
+      if (!livekitPublicConfig()) throw new AppError('livekit_not_configured', 503, 'Live streaming is not configured.');
       const completion = await getProfileCompletion(userId);
       if (!completion.complete) {
         throw new AppError('profile_incomplete', 409, 'Complete your profile before going live.', {
@@ -157,36 +160,40 @@ liveRouter.post(
         });
       }
 
-      const stream = await prisma.$transaction(async (tx) => {
-        const existing = await tx.liveStream.findFirst({
-          where: { broadcasterId: userId, status: 'LIVE' },
+      // Confirm old media outside the database transaction. Never hold a
+      // database lock during a network provider operation.
+      const replacementCandidates = input.forceReplace ? await prisma.liveStream.findMany({
+        where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
+        select: { id: true },
+      }) : [];
+      for (const existing of replacementCandidates) await deleteRoomForModeration(existing.id);
+      const cleaned = new Set(replacementCandidates.map((existing) => existing.id));
+      const { stream, replaced } = await prisma.$transaction(async (tx) => {
+        // Serialize concurrent start requests for the same broadcaster.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+        const existing = await tx.liveStream.findMany({
+          where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
+          select: { id: true, recordingEgressId: true },
         });
-        if (existing && !input.forceReplace) {
-          throw new AppError('stream_already_live', 409, 'You already have a live stream.', {
-            details: { streamId: existing.id },
+        if (existing.length && (!input.forceReplace || existing.some((old) => !cleaned.has(old.id)))) {
+          throw new AppError('stream_already_live', 409, 'You already have a live stream or preview.', {
+            details: { streamId: existing[0]!.id },
           });
         }
-        if (existing) {
-          await tx.liveStream.update({
-            where: { id: existing.id },
+        if (existing.length) {
+          await tx.liveStream.updateMany({
+            where: { id: { in: existing.map((old) => old.id) }, status: { in: ['PENDING', 'LIVE'] } },
             data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
           });
         }
-        return tx.liveStream.create({ data: { broadcasterId: userId, title: input.title } });
+        const stream = await tx.liveStream.create({ data: { broadcasterId: userId, title: input.title, status: 'PENDING' } });
+        return { stream, replaced: existing };
       });
+      for (const old of replaced) {
+        getRealtimeServer()?.to(`stream:${old.id}`).emit('live:ended', { streamId: old.id });
+        void stopRecording(old.id, old.recordingEgressId).catch(() => undefined);
+      }
       res.status(201).json({ streamId: stream.id, startedAt: stream.startedAt });
-      setImmediate(() => {
-        void trackAnalytics({
-          event: 'live_started',
-          userId,
-          source: 'server',
-          properties: { streamId: stream.id },
-        });
-        // Kick off composite recording asynchronously. Failures here are
-        // non-fatal — the stream is live regardless; recording just won't
-        // be retained.
-        void startRecording(stream.id).catch(() => undefined);
-      });
     } catch (error) {
       next(error);
     }
@@ -210,7 +217,7 @@ liveRouter.post("/live/token", requireAuth, requireMemberEligibility, async (req
       .parse(req.body ?? {});
     const userId = req.userId!;
     const stream = await prisma.liveStream.findFirst({
-      where: { id: input.streamId, status: "LIVE", broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email) },
+      where: { id: input.streamId, OR: [{ status: "LIVE" }, { status: "PENDING", broadcasterId: userId, startedAt: { gte: new Date(Date.now() - 10 * 60 * 1000) } }], broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email) },
       include: { broadcaster: { select: { id: true, profile: { select: { displayName: true } } } } },
     });
     if (!stream || !(await counterpartEligible(stream.broadcasterId, memberContext(req)))) throw new AppError("stream_not_live", 404, "Stream is not live.");
@@ -221,6 +228,7 @@ liveRouter.post("/live/token", requireAuth, requireMemberEligibility, async (req
     if (input.isBroadcaster === undefined && stream.broadcasterId === userId) {
       isBroadcaster = true;
     }
+    if (!isBroadcaster && stream.status === "PENDING") throw new AppError("stream_not_live", 404, "Stream is not live.");
     if (!isBroadcaster) {
       const blocks = await prisma.block.findFirst({
         where: {
@@ -240,22 +248,38 @@ liveRouter.post("/live/token", requireAuth, requireMemberEligibility, async (req
       roomName: input.streamId,
       isBroadcaster,
       displayName,
+      ...(stream.status === "PENDING" ? { ttlSeconds: 5 * 60 } : {}),
     });
-    res.json({ token, url, roomName: input.streamId, isBroadcaster });
+    res.json({ token, url, roomName: input.streamId, isBroadcaster, requiresPublicationConfirmation: isBroadcaster });
   } catch (error) {
     next(error);
   }
 });
 
+liveRouter.post('/live/streams/:id/publish', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
+  try {
+    const stream = await prisma.liveStream.findFirst({
+      where: { id: req.params.id!, broadcasterId: req.userId!, status: { in: ['PENDING', 'LIVE'] } },
+      select: { id: true },
+    });
+    if (!stream) throw new AppError('stream_not_found', 404, 'Stream not found.');
+    const published = await activatePendingBroadcast(stream.id, req.userId!);
+    if (!published) throw new AppError('stream_media_not_ready', 409, 'Waiting for camera and microphone publication.');
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+
 liveRouter.post('/live/streams/:id/end', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
-    const result = await prisma.liveStream.updateMany({
-      where: { id: req.params.id, broadcasterId: req.userId!, status: 'LIVE' },
+    const streamId = req.params.id!;
+    const egress = await prisma.liveStream.findFirst({ where: { id: streamId, broadcasterId: req.userId! }, select: { recordingEgressId: true, status: true } });
+    if (!egress) throw new AppError('stream_not_found', 404, 'Live stream not found.');
+    if (egress.status === 'ENDED') { res.json({ ok: true }); return; }
+    await deleteRoomForModeration(streamId);
+    await prisma.liveStream.updateMany({
+      where: { id: streamId, broadcasterId: req.userId!, status: { in: ['PENDING', 'LIVE'] } },
       data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
     });
-    if (!result.count) throw new AppError('stream_not_found', 404, 'Live stream not found.');
-    const streamId = req.params.id!;
-    const egress = await prisma.liveStream.findUnique({ where: { id: streamId }, select: { recordingEgressId: true } });
     getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', { streamId });
     res.json({ ok: true });
     setImmediate(() => {
@@ -267,7 +291,6 @@ liveRouter.post('/live/streams/:id/end', requireAuth, async (req: AuthedRequest,
       });
       // Recording stop is async — we don't gate the response on it.
       void stopRecording(streamId, egress?.recordingEgressId).catch(() => undefined);
-      void deleteRoom(streamId).catch(() => undefined);
     });
   } catch (error) {
     next(error);
