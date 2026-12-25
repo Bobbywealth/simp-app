@@ -3,13 +3,14 @@ import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { AppError } from '../utils/errors.js';
+import { registerWebPush, revokeWebPush, webPushActive } from '../services/web-push-registration.service.js';
 import { registerNativePushToken } from '../services/native-push-registration.service.js';
 import { vapidPublicKey } from '../services/push.service.js';
 
 export const notificationsRouter = Router();
 
 const tokenSchema = z.object({
-  token: z.string().min(20).max(4_096),
+  token: z.string().min(20).max(4_096).refine((value) => !value.startsWith('webpush:'), 'Invalid native token'),
   expectedUserId: z.string().min(1).max(200).optional(),
   deviceId: z.string().max(200).optional(),
   deviceName: z.string().max(120).optional(),
@@ -23,6 +24,7 @@ const subscriptionKeysSchema = z.object({
 
 const subscriptionSchema = z.object({
   endpoint: z.string().url().max(2_048),
+  expectedUserId: z.string().min(1).max(200).optional(),
   keys: subscriptionKeysSchema,
   deviceId: z.string().max(200).optional(),
   deviceName: z.string().max(120).optional(),
@@ -146,44 +148,31 @@ notificationsRouter.get('/push/vapid-public-key', (_req, res) => {
 notificationsRouter.post('/users/me/push-subscriptions', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const input = subscriptionSchema.parse(req.body);
-    // Use a synthetic token string derived from the endpoint to satisfy the
-    // existing @unique constraint on PushToken.token (FCM-style storage).
-    // The full subscription JSON is kept in the new `subscription` field for
-    // web-push sends, and the endpoint is indexed separately for cleanup.
-    const syntheticToken = `webpush:${input.endpoint}`;
-    const subscription = { endpoint: input.endpoint, keys: input.keys };
-    const token = await prisma.pushToken.upsert({
-      where: { token: syntheticToken },
-      create: {
-        userId: req.userId!,
-        token: syntheticToken,
-        endpoint: input.endpoint,
-        subscription,
-        platform: 'WEB',
-        deviceId: input.deviceId,
-        deviceName: input.deviceName,
-      },
-      update: {
-        userId: req.userId!,
-        endpoint: input.endpoint,
-        subscription,
-        platform: 'WEB',
-        deviceId: input.deviceId,
-        deviceName: input.deviceName,
-        active: true,
-        lastSeenAt: new Date(),
-      },
-    });
+    const token = await registerWebPush(req.userId!, req.sessionFamilyId, input);
     res.status(201).json({ id: token.id, endpoint: token.endpoint, active: token.active });
   } catch (error) {
     next(error);
   }
 });
 
+notificationsRouter.post('/users/me/push-subscriptions/status', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const input = subscriptionSchema.pick({ endpoint: true, expectedUserId: true }).parse(req.body);
+    res.json({ active: await webPushActive(req.userId!, req.sessionFamilyId, input) });
+  } catch (error) { next(error); }
+});
+
+notificationsRouter.delete('/users/me/push-subscriptions/current', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const input = subscriptionSchema.pick({ endpoint: true, expectedUserId: true }).parse(req.body);
+    res.json({ ok: await revokeWebPush(req.userId!, req.sessionFamilyId, input) });
+  } catch (error) { next(error); }
+});
+
 notificationsRouter.delete('/users/me/push-subscriptions/:id', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const result = await prisma.pushToken.updateMany({
-      where: { id: req.params.id, userId: req.userId!, platform: 'WEB' },
+      where: { id: req.params.id, userId: req.userId!, platform: 'WEB', sessionFamilyId: req.sessionFamilyId ?? 'missing-session' },
       data: { active: false },
     });
     if (!result.count) throw new AppError('push_subscription_not_found', 404, 'Subscription not found.');

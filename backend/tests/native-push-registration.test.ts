@@ -71,3 +71,10 @@ it('preserves a native token if another current family on the same device surviv
   expect(f.revoke).toHaveBeenCalledTimes(2);
   expect(f.deactivate).not.toHaveBeenCalled();
 });
+
+it('deactivates browser token only for the revoked web family', async()=>{
+  f.sessionByHash.mockResolvedValue({userId:'member-one',familyId:'family-one',deviceId:null,platform:'WEB',revokedAt:null,expiresAt:new Date(Date.now()+60_000)});
+  f.families.mockResolvedValue([{familyId:'family-one',deviceId:null,platform:'WEB'}]);
+  await revokeSessionAndNativePush('web-fixture-hash');
+  expect(f.deactivate).toHaveBeenCalledExactlyOnceWith({where:{userId:'member-one',platform:'WEB',sessionFamilyId:{in:['family-one']},active:true},data:{active:false}});
+});

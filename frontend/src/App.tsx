@@ -78,12 +78,8 @@ export default function App() {
         await ensurePushTokenRegistered({
           onToken: async (token) => {
             if (!current()) throw new Error('Account changed.');
-            try {
-              await registerPushToken({ token, expectedUserId: user.id, ...device });
-            } catch (error) {
-              // The next launch retries transient failures; preserve conflict code for safe rotation.
-              throw error;
-            }
+            // Preserve provider conflicts for safe rotation; the next launch retries transient failures.
+            await registerPushToken({ token, expectedUserId: user.id, ...device });
           },
           onRoute: (route) => {
             if (!current()) return;
