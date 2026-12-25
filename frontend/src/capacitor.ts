@@ -106,6 +106,28 @@ export async function getDeviceContext(): Promise<{
   }
 }
 
+type NativePushCallbacks = {
+  onToken: (token: string) => void | Promise<void>;
+  onRoute: (route: string) => void;
+};
+
+/** A token can arrive in both getToken() and the listener. Register it once;
+ * if registration fails, allow a later event or app launch to retry it. */
+function createPushTokenRegistrar(callback: NativePushCallbacks['onToken']) {
+  const pending = new Map<string, Promise<void>>();
+  return (token: string) => {
+    if (!token) return Promise.resolve();
+    const existing = pending.get(token);
+    if (existing) return existing;
+    const promise = Promise.resolve().then(() => callback(token)).catch((error) => {
+      pending.delete(token);
+      throw error;
+    });
+    pending.set(token, promise);
+    return promise;
+  };
+}
+
 /**
  * Register for native push notifications and forward the device token
  * to the SIMP backend. Returns one of:
@@ -132,10 +154,7 @@ export async function getDeviceContext(): Promise<{
  * If the SDK is unconfigured or token registration fails, return
  * unsupported rather than reporting a successful enablement.
  */
-export async function requestNativePushPermission(callbacks: {
-  onToken: (token: string) => void | Promise<void>;
-  onRoute: (route: string) => void;
-}): Promise<'granted' | 'denied' | 'unsupported'> {
+export async function requestNativePushPermission(callbacks: NativePushCallbacks): Promise<'granted' | 'denied' | 'unsupported'> {
   if (!isNative()) return 'unsupported';
   try {
     const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
@@ -143,9 +162,10 @@ export async function requestNativePushPermission(callbacks: {
     if (permission.receive === 'prompt') permission = await FirebaseMessaging.requestPermissions();
     if (permission.receive !== 'granted') return 'denied';
 
+    const registerToken = createPushTokenRegistrar(callbacks.onToken);
     await FirebaseMessaging.removeAllListeners();
     await FirebaseMessaging.addListener('tokenReceived', ({ token }) => {
-      void Promise.resolve().then(() => callbacks.onToken(token)).catch(() => undefined);
+      void registerToken(token).catch(() => undefined);
     });
     await FirebaseMessaging.addListener(
       'notificationActionPerformed',
@@ -157,7 +177,7 @@ export async function requestNativePushPermission(callbacks: {
     );
     const { token } = await FirebaseMessaging.getToken();
     if (!token) return 'unsupported';
-    await callbacks.onToken(token);
+    await registerToken(token);
     return 'granted';
   } catch {
     // Plugin missing or Firebase not configured — treat as unsupported
@@ -175,19 +195,17 @@ export async function requestNativePushPermission(callbacks: {
  * than waiting for the user to tap "Enable notifications" on the Home
  * banner.
  */
-export async function ensurePushTokenRegistered(callbacks: {
-  onToken: (token: string) => void | Promise<void>;
-  onRoute: (route: string) => void;
-}): Promise<'already-registered' | 'registered' | 'not-granted' | 'unsupported'> {
+export async function ensurePushTokenRegistered(callbacks: NativePushCallbacks): Promise<'already-registered' | 'registered' | 'not-granted' | 'unsupported'> {
   if (!isNative()) return 'unsupported';
   try {
     const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
     const permission = await FirebaseMessaging.checkPermissions();
     if (permission.receive !== 'granted') return 'not-granted';
 
+    const registerToken = createPushTokenRegistrar(callbacks.onToken);
     await FirebaseMessaging.removeAllListeners();
     await FirebaseMessaging.addListener('tokenReceived', ({ token }) => {
-      void Promise.resolve().then(() => callbacks.onToken(token)).catch(() => undefined);
+      void registerToken(token).catch(() => undefined);
     });
     await FirebaseMessaging.addListener(
       'notificationActionPerformed',
@@ -199,7 +217,7 @@ export async function ensurePushTokenRegistered(callbacks: {
     );
     const { token } = await FirebaseMessaging.getToken();
     if (token) {
-      await callbacks.onToken(token);
+      await registerToken(token);
       return 'already-registered';
     }
     return 'unsupported';
