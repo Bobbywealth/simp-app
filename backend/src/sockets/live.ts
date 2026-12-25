@@ -5,8 +5,8 @@ import { allowedOrigins } from '../config/env.js';
 import { authorizeConversation, markMessagesDelivered, markMessagesRead, sendMessage } from '../services/messaging.service.js';
 import { logger } from '../utils/logger.js';
 import { verifyAccessToken } from '../utils/jwt.js';
-import { deleteRoom, stopRecording } from '../services/livekit.service.js';
 import { setRealtimeServer } from './realtime.js';
+import { startPendingBroadcastReconciliation, closeBroadcast, cleanupEndedBroadcast } from '../services/live-publication.service.js';
 import { requireActiveAccessSession, sessionRoom, activeSocketFamilies } from '../services/session-access.service.js';
 import { assertMemberEligibility, counterpartEligible, currentLegalContext, eligibleMemberIds, requireEligiblePair } from '../services/member-eligibility.service.js';
 
@@ -160,7 +160,7 @@ export function attachLiveSocket(httpServer: HttpServer) {
     }
   });
 
-  io.on('connection', async (rawSocket) => {
+  io.on('connection', (rawSocket) => {
     const socket = rawSocket as AuthedSocket;
     const userId = socket.data.userId;
     socket.join(`user:${userId}`);
@@ -172,13 +172,7 @@ export function attachLiveSocket(httpServer: HttpServer) {
       catch (error) { socket.emit('member:eligibility-required', { error: (error as {code?:string})?.code ?? 'member_eligibility_required' }); socket.disconnect(true); return next(new Error('member_eligibility_required')); }
     });
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { presence: true },
-    });
-    if (user?.presence !== 'offline') {
-      onlineCounts.set(userId, (onlineCounts.get(userId) ?? 0) + 1);
-    }
+    let didCountPresence = false;
 
     socket.on('conversation:join', async (payload: { conversationId?: string }) => {
       const conversationId = payload?.conversationId;
@@ -309,11 +303,8 @@ export function attachLiveSocket(httpServer: HttpServer) {
       });
       if (!stream) { socket.emit('live:error', { error: 'not_broadcaster' }); return; }
       if (Date.now() - stream.startedAt.getTime() > STREAM_MAX_DURATION_MS) {
-        await prisma.liveStream.update({
-          where: { id: streamId },
-          data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
-        });
-        socket.emit('live:ended', { streamId, reason: 'duration_cap' });
+        await endStream(streamId, 'duration_cap');
+        socket.emit('live:error', { error: 'stream_ended' });
         return;
       }
       const timer = broadcasterEndTimers.get(streamId);
@@ -448,11 +439,7 @@ export function attachLiveSocket(httpServer: HttpServer) {
     });
 
     socket.on('disconnect', async () => {
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { presence: true },
-      });
-      if (user?.presence !== 'offline') {
+      if (didCountPresence) {
         const count = Math.max(0, (onlineCounts.get(userId) ?? 1) - 1);
         if (count === 0) onlineCounts.delete(userId);
         else onlineCounts.set(userId, count);
@@ -476,12 +463,19 @@ export function attachLiveSocket(httpServer: HttpServer) {
       if (broadcasters.get(streamId) === socket.id) {
         broadcasters.delete(streamId);
         const timer = setTimeout(() => {
-          if (!broadcasters.has(streamId)) void endStream(streamId, 'disconnect');
+          if (!broadcasters.has(streamId)) void prisma.liveStream.findUnique({ where: { id: streamId }, select: { publishedAt: true } }).then((row) => { if (row && !row.publishedAt) return endStream(streamId, 'disconnect'); }).catch(() => undefined);
         }, BROADCAST_RECONNECT_GRACE_MS);
         timer.unref();
         broadcasterEndTimers.set(streamId, timer);
       }
     });
+    // Register event listeners synchronously before presence lookup.
+    void prisma.user.findUnique({ where: { id: userId }, select: { presence: true } }).then((user) => {
+      if (socket.connected && user?.presence && user.presence !== 'offline') {
+        didCountPresence = true;
+        onlineCounts.set(userId, (onlineCounts.get(userId) ?? 0) + 1);
+      }
+    }).catch(() => undefined);
   });
 
   let checkingEligibility = false;
@@ -502,6 +496,8 @@ export function attachLiveSocket(httpServer: HttpServer) {
   }, 30_000);
   eligibilitySweep.unref();
 
+  startPendingBroadcastReconciliation();
+
   const sweep = setInterval(async () => {
     try {
       const cutoff = new Date(Date.now() - STREAM_MAX_DURATION_MS);
@@ -517,7 +513,7 @@ export function attachLiveSocket(httpServer: HttpServer) {
   sweep.unref();
 
   const orphanSweep = setTimeout(async () => {
-    const live = await prisma.liveStream.findMany({ where: { status: 'LIVE' }, select: { id: true } });
+    const live = await prisma.liveStream.findMany({ where: { status: 'LIVE', publishedAt: null }, select: { id: true } });
     await Promise.all(live.filter((stream) => !broadcasters.has(stream.id)).map((stream) => endStream(stream.id, 'server_restart')));
   }, 90_000);
   orphanSweep.unref();
@@ -526,25 +522,14 @@ export function attachLiveSocket(httpServer: HttpServer) {
 }
 
 async function endStream(streamId: string, reason: string) {
-  const stream = await prisma.liveStream.findUnique({ where: { id: streamId }, select: { recordingEgressId: true } });
-  await prisma.liveStream.updateMany({
-    where: { id: streamId, status: 'LIVE' },
-    data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
-  });
-  io?.to(`stream:${streamId}`).emit('live:ended', { streamId, reason });
+  await closeBroadcast(streamId, reason);
+  void cleanupEndedBroadcast(streamId);
   broadcasters.delete(streamId);
   viewers.delete(streamId);
   const timer = broadcasterEndTimers.get(streamId);
   if (timer) clearTimeout(timer);
   broadcasterEndTimers.delete(streamId);
-  // Recording + room cleanup is async, non-blocking. Recording failures
-  // are logged but never affect the user-facing 'ended' event.
-  if (stream?.recordingEgressId) {
-    void stopRecording(streamId, stream.recordingEgressId).catch(() => undefined);
-  } else {
-    void stopRecording(streamId).catch(() => undefined);
-  }
-  void deleteRoom(streamId).catch(() => undefined);
+
 }
 
 export function getIO() {

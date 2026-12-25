@@ -202,10 +202,10 @@ export default function Home() {
             ask to join the ones that fit.
           </p>
           <button
-            onClick={() => navigate("/discover")}
+            onClick={() => navigate("/experiences")}
             className="btn-gold-outline mt-6 text-xs"
           >
-            Browse experiences <span aria-hidden="true">↗</span>
+            Browse plans <span aria-hidden="true">↗</span>
           </button>
         </section>
         <section className="rounded-2xl border border-white/10 p-6">
@@ -251,7 +251,7 @@ export default function Home() {
             {[
               { label: "Messages", route: "/messages" },
               { label: "Live conversations", route: "/live" },
-              { label: "Explore interests", route: "/explore" },
+              { label: "Matches", route: "/matches" },
               { label: "My plans", route: "/experiences/mine" },
             ].map((item) => (
               <button

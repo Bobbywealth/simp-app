@@ -8,17 +8,8 @@ import { SimpLogo } from "./SimpLogo";
 import { BottomTabBar } from "./BottomTabBar";
 
 export const APP_LINKS = [
-  { to: "/home", label: "Overview", path: "M3 10 12 3l9 7v11h-6v-7H9v7H3Z" },
-  {
-    to: "/experiences",
-    label: "Experiences",
-    path: "M4 5h16v16H4ZM8 2v6M16 2v6M4 11h16",
-  },
-  {
-    to: "/discover",
-    label: "Discover",
-    path: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM16 8l-3 5-5 3 3-5Z",
-  },
+  { to: "/experiences", label: "Plans", path: "M4 5h16v16H4ZM8 2v6M16 2v6M4 11h16" },
+  { to: "/experiences/mine", label: "My Plans", path: "M9 5h6v4H9V5Zm-4 6h14v9H5v-9Zm2 2v5h10v-5H7Z" },
   {
     to: "/matches",
     label: "Matches",
@@ -30,6 +21,7 @@ export const APP_LINKS = [
     path: "M4 4h16v13H8l-4 3ZM8 8h8M8 12h5",
   },
   { to: "/live", label: "Live", path: "M4 5h16v14H4ZM10 9l5 3-5 3Z" },
+  { to: "/home", label: "Overview", path: "M3 10 12 3l9 7v11h-6v-7H9v7H3Z" },
 ] as const;
 const PUBLIC_PATHS = new Set([
   "/",
@@ -96,7 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   if (!enabled) return <>{children}</>;
   const title =
-    APP_LINKS.find(
+    [...APP_LINKS].sort((a,b) => b.to.length - a.to.length).find(
       (link) => pathname === link.to || pathname.startsWith(link.to + "/"),
     )?.label ??
     (pathname.startsWith("/profile")
@@ -112,7 +104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <aside className="simp-desktop-sidebar" aria-label="Desktop navigation">
-        <NavLink to="/home" className="simp-sidebar-brand">
+        <NavLink to="/experiences" className="simp-sidebar-brand">
           <SimpLogo size={42} variant="emblem" />
           <span>
             SIMP<small>Real connections.</small>
@@ -124,6 +116,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <NavLink
               key={link.to}
               to={link.to}
+              end={link.to === "/experiences"}
               aria-label={`${link.label}${link.to === "/messages" && unread > 0 ? `, ${unread} unread` : ""}`}
               className={({ isActive }) =>
                 `simp-sidebar-link${isActive ? " is-active" : ""}`

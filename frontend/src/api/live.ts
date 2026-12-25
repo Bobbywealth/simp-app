@@ -62,3 +62,7 @@ export function moderateLiveUser(streamId: string, userId: string, action: 'MUTE
     method: 'POST', body: JSON.stringify({ userId, action, reason }),
   });
 }
+
+export function publishLiveStream(streamId: string) {
+  return apiFetch<{ ok: true }>(`/live/streams/${encodeURIComponent(streamId)}/publish`, { method: 'POST' });
+}

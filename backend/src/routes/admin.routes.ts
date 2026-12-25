@@ -1,3 +1,4 @@
+import { announceBroadcastClosure, cleanupEndedBroadcast, closeBroadcastRow, closeUserBroadcastsLocked } from '../services/live-publication.service.js';
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -9,7 +10,7 @@ import { deleteStoredPhoto } from '../services/photo.service.js';
 import { deleteVerificationSelfie } from '../services/verification.service.js';
 import { cloudinaryDeliveryUrl, cloudinarySignedDeliveryUrl } from '../services/cloudinary.service.js';
 import { getFunnelCounts } from '../services/analytics.service.js';
-import { listRecordings as listLiveRecordings, deleteRoomForModeration, stopRecording } from '../services/livekit.service.js';
+import { listRecordings as listLiveRecordings } from '../services/livekit.service.js';
 import { lastLivekitUsage, snapshotLivekitUsage } from '../services/livekit-usage.service.js';
 import { AppError } from '../utils/errors.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
@@ -120,12 +121,12 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
       throw new AppError('insufficient_role', 403, 'Only a Super Admin can moderate this account.');
     }
 
-    if (input.status !== 'ACTIVE' && env.LIVEKIT_URL) {
-      const streams = await prisma.liveStream.findMany({ where: { broadcasterId: target.id, status: 'LIVE' }, select: { id: true, recordingEgressId: true } });
-      for (const stream of streams) { await deleteRoomForModeration(stream.id); await stopRecording(stream.id, stream.recordingEgressId); }
-    }
-    await prisma.$transaction(async (tx) => {
+    const closedStreams = await prisma.$transaction(async (tx) => {
       await lockSessionUser(tx,target.id);
+      const current = await tx.user.findUnique({ where: { id: target.id }, select: { status: true, role: true } });
+      if (!current || current.status === 'DELETED') throw new AppError('deleted_account', 409, 'Deleted accounts cannot be restored.');
+      if (current.role === 'SUPER_ADMIN' && req.userRole !== 'SUPER_ADMIN') throw new AppError('insufficient_role', 403, 'Only a Super Admin can moderate this account.');
+      const closedStreams = input.status === 'ACTIVE' ? [] : await closeUserBroadcastsLocked(tx, target.id);
       await tx.user.update({
         where: { id: target.id },
         data: {
@@ -146,10 +147,6 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
             },
             data: { isActive: false, deactivatedAt: new Date(), deactivatedById: req.userId! },
           }),
-          tx.liveStream.updateMany({
-            where: { broadcasterId: target.id, status: 'LIVE' },
-            data: { status: 'ENDED', endedAt: new Date() },
-          }),
         ]);
       }
       await tx.moderationAction.create({
@@ -162,11 +159,16 @@ adminRouter.patch('/admin/users/:id/status', requireRole('ADMIN', 'SUPER_ADMIN')
           metadata: input.suspendedUntil ? { suspendedUntil: input.suspendedUntil } : undefined,
         },
       });
+      return closedStreams;
     });
+    for (const streamId of closedStreams) {
+      announceBroadcastClosure(streamId, 'moderation');
+      void cleanupEndedBroadcast(streamId);
+    }
     invalidateUserAuthCache(target.id);
     getRealtimeServer()?.to(`user:${target.id}`).emit('account:status', { status: input.status });
     if (input.status !== 'ACTIVE') getRealtimeServer()?.in(`user:${target.id}`).disconnectSockets(true);
-    res.json({ ok: true, status: input.status });
+    res.json({ ok: true, status: input.status, mediaCleanupPending: closedStreams.length > 0 });
   } catch (error) {
     next(error);
   }
@@ -418,13 +420,9 @@ adminRouter.post('/admin/live/:id/end', async (req: AuthedRequest, res, next) =>
     const { reason } = z.object({ reason: z.string().trim().min(3).max(500) }).parse(req.body);
     const stream = await prisma.liveStream.findUnique({ where: { id: req.params.id } });
     if (!stream) throw new AppError('stream_not_found', 404, 'Stream not found.');
-    if (env.LIVEKIT_URL) {
-      await deleteRoomForModeration(stream.id);
-      await stopRecording(stream.id, stream.recordingEgressId);
-    }
-    await prisma.$transaction([
-      prisma.liveStream.update({ where: { id: stream.id }, data: { status: 'ENDED', endedAt: new Date() } }),
-      prisma.moderationAction.create({
+    const closed = await prisma.$transaction(async (tx) => {
+      const changed = await closeBroadcastRow(tx, stream.id);
+      if (changed) await tx.moderationAction.create({
         data: {
           moderatorId: req.userId!,
           targetUserId: stream.broadcasterId,
@@ -433,10 +431,13 @@ adminRouter.post('/admin/live/:id/end', async (req: AuthedRequest, res, next) =>
           reason,
           metadata: { streamId: stream.id },
         },
-      }),
-    ]);
-    getRealtimeServer()?.to(`stream:${stream.id}`).emit('live:ended', { streamId: stream.id, reason: 'moderation' });
-    res.json({ ok: true });
+      });
+      return changed;
+    });
+    if (closed) announceBroadcastClosure(stream.id, 'moderation');
+    const pending = await prisma.liveStream.findUnique({ where: { id: stream.id }, select: { providerCleanupPending: true } });
+    if (pending?.providerCleanupPending) void cleanupEndedBroadcast(stream.id);
+    res.json({ ok: true, mediaCleanupPending: Boolean(pending?.providerCleanupPending) });
   } catch (error) {
     next(error);
   }

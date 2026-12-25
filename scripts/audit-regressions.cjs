@@ -249,29 +249,24 @@ function showShell(state, route = "/home") {
     ),
   );
 }
-test("desktop navigation exposes every core feature", async () => {
+test("desktop navigation exposes Plans first and all core features", async () => {
   const state = shell();
   showShell(state);
-  await screen.findByRole("navigation", { name: "Desktop primary" });
-  for (const item of [
-    "Overview",
-    "Experiences",
-    "Discover",
-    "Matches",
-    "Messages",
-    "Live",
-  ])
-    assert.ok(
-      screen
-        .getAllByRole("link")
-        .find((link) => link.textContent.startsWith(item)),
-    );
+  const nav = await screen.findByRole("navigation", { name: "Desktop primary" });
+  const links = [...nav.querySelectorAll("a")];
+  assert.deepEqual(links.map((link) => link.getAttribute("href")), [
+    "/experiences", "/experiences/mine", "/matches", "/messages", "/live", "/home",
+  ]);
+  assert.deepEqual(links.slice(0,3).map((link) => link.textContent.trim()), ["Plans","My Plans","Matches"]);
 });
-test("mobile retains five native tabs", async () => {
+test("mobile retains five native tabs with Plans and My Plans first", async () => {
   const state = shell();
-  showShell(state);
+  showShell(state, "/experiences/mine");
   const nav = await screen.findByRole("navigation", { name: "Primary" });
-  assert.equal(nav.querySelectorAll("a").length, 5);
+  const links = [...nav.querySelectorAll("a")];
+  assert.deepEqual(links.map((link) => link.getAttribute("href")), ["/experiences","/experiences/mine","/messages","/matches","/profile"]);
+  assert.equal(links[0].hasAttribute("aria-current"), false);
+  assert.equal(links[1].getAttribute("aria-current"), "page");
 });
 test("desktop navigation persists on conversation details", async () => {
   showShell(shell(), "/messages/c1");
@@ -1173,7 +1168,7 @@ test("one failed home API does not discard other account data", async () => {
   render(React.createElement(MemoryRouter, null, React.createElement(C)));
   assert.ok(await screen.findByRole("status"));
   assert.ok(screen.getByText("0% complete"));
-  assert.ok(screen.getByRole("button", { name: "Browse experiences" }));
+  assert.ok(screen.getByRole("button", { name: "Browse plans" }));
 });
 
 test("desktop message link keeps its name with unread badge", async () => {
@@ -1232,7 +1227,14 @@ test("protected API refuses legacy access token without a session family", async
   assert.equal(denied.body.error, "session_revoked");
 });
 function adminFixture(extra = {}, legacy = false) {
-  const state = { writes: [], queries: [] };
+  const state = { writes: [], queries: [], providerCalls: [], transactionDepth: 0 };
+  state.stream = { id: "stream1", broadcasterId: "member1", status: "LIVE", recordingEgressId: null, providerCleanupPending: false, providerCleanupRevision: 0 };
+  const streamMatches = (where = {}) => (!where.id || where.id === state.stream.id) &&
+    (!where.broadcasterId || where.broadcasterId === state.stream.broadcasterId) &&
+    (!where.status || (typeof where.status === "string" ? where.status === state.stream.status : where.status.in?.includes(state.stream.status))) &&
+    (where.providerCleanupPending === undefined || where.providerCleanupPending === state.stream.providerCleanupPending) &&
+    (where.providerCleanupRevision === undefined || where.providerCleanupRevision === state.stream.providerCleanupRevision) &&
+    (!where.AND || where.AND.every(streamMatches));
   const target = {
     id: "member1",
     role: "USER",
@@ -1329,19 +1331,22 @@ function adminFixture(extra = {}, legacy = false) {
       },
     },
     liveStream: {
-      findUnique: async () => ({
-        id: "stream1",
-        broadcasterId: "member1",
-        status: "LIVE",
-        recordingEgressId: null,
-      }),
+      findUnique: async ({where}) => streamMatches(where) ? {...state.stream} : null,
+      findFirst: async ({where}) => streamMatches(where) ? {...state.stream} : null,
       update: async (args) => {
         state.writes.push(args);
         return {};
       },
-      findMany: async () => [],
+      findMany: async ({where} = {}) => where?.broadcasterId && streamMatches(where) ? [{ ...state.stream }] : [],
       count: async () => 0,
-      updateMany: async () => ({ count: 0 }),
+      updateMany: async (args) => {
+        if (!streamMatches(args.where)) return { count: 0 };
+        state.writes.push(args);
+        const next = {...args.data};
+        if (next.providerCleanupRevision?.increment) next.providerCleanupRevision = state.stream.providerCleanupRevision + next.providerCleanupRevision.increment;
+        Object.assign(state.stream,next);
+        return { count: 1 };
+      },
     },
     match: { count: async () => 0, updateMany: async () => ({ count: 0 }) },
     message: { count: async () => 0 },
@@ -1356,8 +1361,11 @@ function adminFixture(extra = {}, legacy = false) {
     $queryRaw: async () => [],
     $executeRaw: async () => 1,
   };
-  prisma.$transaction = async (fn) =>
-    typeof fn === "function" ? fn(prisma) : Promise.all(fn);
+  prisma.$transaction = async (fn) => {
+    state.transactionDepth++;
+    try { return await (typeof fn === "function" ? fn(prisma) : Promise.all(fn)); }
+    finally { state.transactionDepth--; }
+  };
   const middleware = {
     requireAuth: (req, res, next) => {
       if (!req.headers["x-test-role"])
@@ -1394,15 +1402,20 @@ function adminFixture(extra = {}, legacy = false) {
     "../services/analytics.service.js": { getFunnelCounts: async () => ({}) },
     "../services/livekit.service.js": {
       listRecordings: async () => [],
+      livekitPublicConfig: () => Boolean(extra.liveConfigured),
       deleteRoomForModeration: async () => {
-        if (extra.providerFailure)
-          throw new errors.AppError(
-            "live_termination_failed",
-            502,
-            "Provider failed",
-          );
+        state.providerCalls.push({operation:"delete-room", stream: {...state.stream}, audit: state.writes.some(w=>w.data?.action==="END_STREAM" || w.data?.action==="SUSPEND_USER" || w.data?.action==="SET_USER_STATUS"), transactionDepth: state.transactionDepth});
+        if (extra.providerGate) await extra.providerGate;
+        if (extra.providerFailure) throw new errors.AppError("live_termination_failed", 502, "Provider failed");
+      },
+      stopRecordingForCleanup: async () => {
+        state.providerCalls.push({operation:"stop-recording", stream:{...state.stream}});
+        if (extra.recordingFailure) throw new errors.AppError("recording_cleanup_failed",502,"Provider failed");
       },
       stopRecording: async () => null,
+      verifyBroadcasterMedia: async () => false,
+      inspectBroadcasterMedia: async () => "unknown",
+      startRecording: async () => undefined,
     },
     "../services/livekit-usage.service.js": {
       lastLivekitUsage: () => null,
@@ -1416,6 +1429,16 @@ function adminFixture(extra = {}, legacy = false) {
     },
     "../utils/logger.js": { logger: { info() {}, warn() {}, error() {} } },
   };
+  const publication = source("backend/src/services/live-publication.service.ts", {
+    "../config/db.js": {prisma},
+    "./member-eligibility.service.js": memberEligibilityModules(prisma).service,
+    "./livekit.service.js": mocks["../services/livekit.service.js"],
+    "./analytics.service.js": {trackAnalytics: async () => undefined},
+    "../utils/errors.js": errors,
+    "../sockets/realtime.js": mocks["../sockets/realtime.js"],
+    "../utils/logger.js": mocks["../utils/logger.js"],
+  });
+  mocks["../services/live-publication.service.js"] = publication;
   const router = legacy
     ? source("backend/src/routes/admin.routes.ts", mocks).adminRouter
     : source("backend/src/routes/admin-operations.routes.ts", mocks)
@@ -1428,7 +1451,7 @@ function adminFixture(extra = {}, legacy = false) {
       .status(e instanceof errors.AppError ? e.status : 400)
       .json({ error: e.code ?? "validation_error", message: e.message }),
   );
-  return { app, state };
+  return { app, state, publication };
 }
 for (const path of [
   "/admin/users/member1",
@@ -1638,7 +1661,9 @@ test("valid suspension saves expiry and revokes refresh sessions", async () => {
       suspendedUntil: new Date(Date.now() + 86400000).toISOString(),
     });
   assert.equal(r.status, 200);
-  assert.ok(f.state.writes[0].data.suspendedUntil instanceof Date);
+  assert.ok(f.state.writes.some(w=>w.data?.status==="SUSPENDED" && w.data.suspendedUntil instanceof Date));
+  assert.equal(f.state.stream.status,"ENDED");
+  assert.equal(f.state.stream.providerCleanupPending,true);
   assert.ok(f.state.writes.some((w) => w.data.revokedAt));
 });
 test("deleted accounts cannot be restored by admin", async () => {
@@ -1910,24 +1935,57 @@ test("admin photo removal persists a cleanup job before removing the record", as
   assert.ok(f.state.writes[1].photoDelete);
   assert.equal(f.state.writes[2].data.action, "REMOVE_PHOTO");
 });
-test("provider refusing stream termination prevents a false success", async () => {
+test("provider refusing stream termination leaves an audited ended stream pending cleanup", async () => {
   const f = adminFixture({ liveConfigured: true, providerFailure: true }, true);
   const r = await request(f.app)
     .post("/admin/live/stream1/end")
     .set("x-test-role", "ADMIN")
     .send({ reason: "Safety moderation" });
-  assert.equal(r.status, 502);
-  assert.equal(f.state.writes.length, 0);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, {ok:true,mediaCleanupPending:true});
+  assert.equal(f.state.stream.status,"ENDED");
+  assert.equal(f.state.stream.providerCleanupPending,true);
+  assert.equal(f.state.writes[0].data.status,"ENDED");
+  assert.equal(f.state.writes[0].data.providerCleanupPending,true);
+  assert.equal(f.state.writes[1].data.action,"END_STREAM");
+  assert.equal(await f.publication.cleanupEndedBroadcast("stream1"), false);
+  assert.equal(f.state.stream.providerCleanupPending,true);
+  assert.ok(f.state.providerCalls.every(call=>call.stream.status==="ENDED" && call.audit && call.transactionDepth===0));
 });
-test("confirmed media termination is persisted and audited", async () => {
-  const f = adminFixture({ liveConfigured: true }, true);
+test("media termination hides first and clears pending only after both provider operations prove cleanup", async () => {
+  let releaseProvider;
+  const providerGate = new Promise(resolve=>{releaseProvider=resolve;});
+  const f = adminFixture({ liveConfigured: true, providerGate }, true);
   const r = await request(f.app)
     .post("/admin/live/stream1/end")
     .set("x-test-role", "ADMIN")
     .send({ reason: "Safety moderation" });
   assert.equal(r.status, 200);
+  assert.deepEqual(r.body,{ok:true,mediaCleanupPending:true});
   assert.equal(f.state.writes[0].data.status, "ENDED");
+  assert.equal(f.state.writes[0].data.viewerCount, 0);
+  assert.equal(f.state.writes[0].data.providerCleanupPending,true);
   assert.equal(f.state.writes[1].data.action, "END_STREAM");
+  assert.equal(f.state.stream.providerCleanupPending,true);
+  assert.equal(f.state.providerCalls[0].audit,true);
+  assert.equal(f.state.providerCalls[0].transactionDepth,0);
+  const cleanup = f.publication.cleanupEndedBroadcast("stream1");
+  releaseProvider();
+  assert.equal(await cleanup,true);
+  assert.deepEqual(f.state.providerCalls.map(call=>call.operation),["delete-room","stop-recording"]);
+  assert.equal(f.state.providerCalls[1].stream.providerCleanupPending,true);
+  assert.equal(f.state.writes.at(-1).where.providerCleanupRevision,1);
+  assert.equal(f.state.stream.providerCleanupPending,false);
+});
+test("a recording cleanup failure retains the durable ended-stream marker", async () => {
+  const f = adminFixture({ liveConfigured: true, recordingFailure: true },true);
+  const r = await request(f.app).post("/admin/live/stream1/end").set("x-test-role","ADMIN").send({reason:"Safety moderation"});
+  assert.equal(r.status,200);
+  assert.equal(r.body.mediaCleanupPending,true);
+  assert.equal(await f.publication.cleanupEndedBroadcast("stream1"),false);
+  assert.equal(f.state.stream.status,"ENDED");
+  assert.equal(f.state.stream.providerCleanupPending,true);
+  assert.ok(f.state.providerCalls.some(call=>call.operation==="stop-recording"));
 });
 test("suspension UI submits an ISO expiry to the actual API adapter", async () => {
   const state = await showAdmin("/admin/users");

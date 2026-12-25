@@ -9,7 +9,7 @@ const { prismaMock, txMock } = vi.hoisted(() => {
   const many = () => vi.fn().mockResolvedValue({ count: 0 });
   const txMock: any = {
     $queryRaw:vi.fn(),
-    report: { updateMany: many() }, moderationAction: { updateMany: many() }, liveStream: { updateMany: many() },
+    report: { updateMany: many() }, moderationAction: { updateMany: many() }, liveStream: { updateMany: many(), findMany: vi.fn().mockResolvedValue([]) },
     message: { updateMany: many() }, liveChatMessage: { updateMany: many() }, swipe: { deleteMany: many() },
     experience: { updateMany: many() }, experienceRequest: { updateMany: many() }, match: { updateMany: many() },
     notification: { deleteMany: many() }, refreshToken: { deleteMany: many(), findFirst:vi.fn().mockResolvedValue({id:'active-session'}) }, pushToken: { deleteMany: many() },
@@ -42,6 +42,7 @@ vi.mock('../src/middleware/auth.js', () => ({
 vi.mock('../src/services/asset-cleanup.service.js', () => ({ enqueueAssetDeletion: vi.fn() }));
 vi.mock('../src/services/photo.service.js', () => ({ deleteStoredPhoto: vi.fn().mockResolvedValue(true) }));
 vi.mock('../src/sockets/realtime.js', () => ({ getRealtimeServer: () => null }));
+vi.mock('../src/services/livekit.service.js', () => ({ livekitPublicConfig: () => null }));
 vi.mock('../src/services/notification.service.js', () => ({ notify: vi.fn().mockResolvedValue({}) }));
 
 const { accountRouter } = await import('../src/routes/account.routes.js');
@@ -67,6 +68,7 @@ beforeEach(async () => {
   txMock.refreshToken.findFirst.mockResolvedValue({id:'active-session'});
   prismaMock.photo.findMany.mockResolvedValue([]);
   prismaMock.liveStream.findMany.mockResolvedValue([]);
+  txMock.liveStream.findMany.mockResolvedValue([]);
   prismaMock.experience.findMany.mockResolvedValue([]);
   prismaMock.$transaction.mockImplementation(async (fn: any) => fn(txMock));
   txMock.profile.updateMany.mockResolvedValue({ count: 0 });

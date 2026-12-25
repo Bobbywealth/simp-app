@@ -58,8 +58,9 @@ async function main() {
     const errors=[[unverified,403,'email_verification_required'],[noAge,451,'legal_compliance_required'],[minor,403,'adult_profile_required'],[stale,451,'legal_compliance_required'],[incomplete,409,'profile_incomplete'],[noProfile,409,'profile_required'],[pending,409,'photo_review_pending'],[rejected,409,'profile_incomplete'],[privatePhoto,409,'profile_incomplete']] as const;
     const createBody={title:'Synthetic plan creation',category:'DINNER',city:'Fixture city',startsAt:futureStart.toISOString(),capacity:4};
     for(const [id,http,code] of errors){
-      for(const url of ['/discovery','/explore','/matches','/conversations','/experiences','/live/streams']) await status(api.get(url).set(auth(id)),http,code);
-      await status(api.post('/swipes').set(auth(id)).send({swipedId:b,action:'PASS'}),http,code);
+      for(const url of ['/matches','/conversations','/experiences','/live/streams']) await status(api.get(url).set(auth(id)),http,code);
+      for(const url of ['/discovery','/explore','/discovery/explore']) await status(api.get(url).set(auth(id)),410,'profile_discovery_retired');
+      await status(api.post('/swipes').set(auth(id)).send({swipedId:b,action:'PASS'}),410,'swipe_discovery_retired');
       await status(api.post('/experiences').set(auth(id)).send(createBody),http,code);
       await status(api.post('/experiences/'+plan.id+'/requests').set(auth(id)).send({}),http,code);
       await status(api.post('/live/token').set(auth(id)).send({streamId:live.id}),http,code);
@@ -68,14 +69,16 @@ async function main() {
     await status(api.post('/users/me/onboarding/complete').set(auth(pending)),200);
     eq((await status(api.get('/users/me/member-eligibility').set(auth(pending)),200)).reason,'photo_review_pending');
     eq(await prisma.swipe.count(),0);eq(await prisma.experienceRequest.count(),0);
-    const discovered=await status(api.get('/explore').set(auth(a)),200);
-    ok(discovered.profiles.some((p:any)=>p.userId===b));ok(discovered.profiles.every((p:any)=>p.userId===b));
-    const demos=await status(api.get('/explore').set(auth(demo)),200);ok(demos.profiles.some((p:any)=>p.userId===demoHost));ok(demos.profiles.every((p:any)=>p.isDemo));
+    for (const id of [a,demo]) {
+      for (const url of ['/discovery','/explore','/discovery/explore']) await status(api.get(url).set(auth(id)),410,'profile_discovery_retired');
+      await status(api.post('/swipes').set(auth(id)).send({swipedId:b,action:'PASS'}),410,'swipe_discovery_retired');
+    }
+    const demos=await status(api.get('/experiences').set(auth(demo)),200);ok(demos.experiences.some((p:any)=>p.id===demoPlan.id));ok(demos.experiences.every((p:any)=>p.id===demoPlan.id));
     const plans=await status(api.get('/experiences').set(auth(a)),200);ok(plans.experiences.some((p:any)=>p.id===plan.id));ok(plans.experiences.every((p:any)=>p.id===plan.id));
     await status(api.get('/experiences/'+badPlan.id).set(auth(a)),404);
     await status(api.post('/experiences/'+demoPlan.id+'/requests').set(auth(a)).send({}),404);
-    await status(api.post('/swipes').set(auth(a)).send({swipedId:minor,action:'PASS'}),409,'recipient_unavailable');
-    await status(api.post('/swipes').set(auth(a)).send({swipedId:demoHost,action:'PASS'}),409,'recipient_unavailable');
+    await status(api.post('/swipes').set(auth(a)).send({swipedId:minor,action:'PASS'}),410,'swipe_discovery_retired');
+    await status(api.post('/swipes').set(auth(a)).send({swipedId:demoHost,action:'PASS'}),410,'swipe_discovery_retired');
     const matches=await status(api.get('/matches').set(auth(a)),200);ok(matches.matches.some((m:any)=>m.matchId===match.id));ok(matches.matches.every((m:any)=>m.matchId===match.id));
     await status(api.get('/matches/'+rejectedMatch.id).set(auth(a)),404);
     await status(api.get('/conversations/'+rejectedMatch.conversation!.id).set(auth(a)),409,'recipient_unavailable');

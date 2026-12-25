@@ -250,7 +250,7 @@ export default function ProfileSetup() {
       await checkMemberEligibility().catch(() => false);
       void track('onboarding_completed');
       void track('profile_completed');
-      navigate('/discover', { replace: true });
+      navigate('/experiences', { replace: true });
     } catch (value) {
       setError((value as Error).message);
     } finally {
@@ -294,7 +294,7 @@ export default function ProfileSetup() {
         </motion.section>
 
         {error && <p className="mb-3 text-xs text-red-700" role="alert">{error}</p>}
-        <div className="pb-safe pb-4"><Button onClick={() => void next()} loading={submitting}>{step < TOTAL_STEPS - 1 ? 'Continue' : 'Finish and discover'}</Button></div>
+        <div className="pb-safe pb-4"><Button onClick={() => void next()} loading={submitting}>{step < TOTAL_STEPS - 1 ? 'Continue' : 'Finish and find plans'}</Button></div>
       </main>
       {legalMissing && <LegalGateModal context="member" missing={legalMissing} onClose={() => setLegalMissing(null)} onComplete={() => { setLegalMissing(null); void finish(); }} />}
     </div>

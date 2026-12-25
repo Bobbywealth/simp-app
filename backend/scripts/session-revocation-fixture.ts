@@ -31,10 +31,18 @@ async function main(){
   const sessions=await api.get('/auth/sessions').set(auth(other));eq(sessions.status,200);const target=sessions.body.sessions.find((x:any)=>!x.current);ok(target);
   eq((await api.delete('/auth/sessions/'+target.id).set(auth(other))).status,200);eq(await me(dr.body),401);eq((await refresh(d)).status,401);eq(await me(other),200);eq(await active('revoked'),1);
   await mk('delete');const del=await login('delete');eq(await me(del),200);
+  const deletedStream=await prisma.liveStream.create({data:{broadcasterId:'delete',title:'Synthetic deletion preview',status:'PENDING'}});
   eq((await api.delete('/account/me').set(auth(del)).send({confirm:'DELETE',password})).status,200);eq(await me(del),401);eq((await api.patch('/users/me/presence').set(auth(del)).send({status:'online'})).status,401);eq(await active('delete'),0);
+  const deletedMedia=await prisma.liveStream.findUniqueOrThrow({where:{id:deletedStream.id}});eq(deletedMedia.status,'ENDED');eq(deletedMedia.providerCleanupPending,true);eq(deletedMedia.providerCleanupRevision,1);eq(deletedMedia.viewerCount,0);
   await mk('admin','ADMIN');const admin=await login('admin');eq((await api.get('/admin/users').set(auth(admin))).status,200);await prisma.user.update({where:{id:'admin'},data:{role:'USER'}});eq((await api.get('/admin/users').set(auth(admin))).status,403);
   await mk('admin2','ADMIN');const admin2=await login('admin2');await mk('ban');const ban=await login('ban'),banRot=await refresh(ban);eq(banRot.status,200);
+  const bannedStream=await prisma.liveStream.create({data:{broadcasterId:'ban',title:'Synthetic ban publication',status:'LIVE',viewerCount:2}});
   eq((await api.patch('/admin/users/ban/status').set(auth(admin2)).send({status:'BANNED',reason:'Synthetic moderation'})).status,200);eq(await me(banRot.body),403);
+  const bannedMedia=await prisma.liveStream.findUniqueOrThrow({where:{id:bannedStream.id}});eq(bannedMedia.status,'ENDED');eq(bannedMedia.providerCleanupPending,true);eq(bannedMedia.providerCleanupRevision,1);eq(bannedMedia.viewerCount,0);
+  const directStream=await prisma.liveStream.create({data:{broadcasterId:'admin2',title:'Synthetic direct termination',status:'LIVE',viewerCount:4}});
+  const end=()=>api.post('/admin/live/'+directStream.id+'/end').set(auth(admin2)).send({reason:'Synthetic moderation'});
+  const ended=await end();eq(ended.status,200);eq(ended.body.mediaCleanupPending,true);eq((await end()).status,200);
+  const directMedia=await prisma.liveStream.findUniqueOrThrow({where:{id:directStream.id}});eq(directMedia.status,'ENDED');eq(directMedia.providerCleanupPending,true);eq(directMedia.providerCleanupRevision,1);eq(directMedia.viewerCount,0);eq(await prisma.moderationAction.count({where:{action:'END_STREAM',targetUserId:'admin2'}}),1);
   eq((await api.patch('/admin/users/ban/status').set(auth(admin2)).send({status:'ACTIVE',reason:'Synthetic restore'})).status,200);eq(await me(banRot.body),401);eq((await refresh(ban)).status,401);eq(await active('ban'),0);
   await mk('admin-revoke');const ar=await login('admin-revoke'),arr=await refresh(ar);eq(arr.status,200);
   eq((await api.post('/admin/users/admin-revoke/revoke-sessions').set(auth(admin2)).send({reason:'Synthetic revoke'})).status,200);eq(await me(arr.body),401);eq((await refresh(ar)).status,401);

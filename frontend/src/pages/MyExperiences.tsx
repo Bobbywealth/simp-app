@@ -1,7 +1,7 @@
 import { useMemberGate } from '../store/memberGate';
 import { useAuth } from '../store/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { getMyExperiences, cancelExperience, cancelMyRequest, type Experience, type SafetyExperience } from '../api/experiences';
 import { getRealtimeSocket } from '../lib/realtime';
@@ -12,13 +12,16 @@ import {
   experienceStatusStyle,
   formatExperienceDate,
 } from '../lib/experiences';
+import { planActionLabel } from '../lib/my-plans';
 import { SimpLogo } from '../components/SimpLogo';
 
 type Tab = 'hosted' | 'joined';
 
 export default function MyExperiences() {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('hosted');
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = params.get('tab') === 'hosted' ? 'hosted' : 'joined';
+  const [statusAvailable, setStatusAvailable] = useState(false);
   const [safetyExperiences, setSafetyExperiences] = useState<SafetyExperience[]>([]);
   const [experiences, setExperiences] = useState<Experience[]>([]);
   const [loading, setLoading] = useState(true);
@@ -38,13 +41,14 @@ export default function MyExperiences() {
       if (requestId !== requestIdRef.current) return;
       if (useAuth.getState().user?.id !== accountId) return;
       setSafetyOnly(res.safetyOnly === true);
+      setStatusAvailable(!res.safetyOnly && res.requestStatusesIncluded === true);
       if (res.safetyOnly) { setSafetyExperiences(res.experiences); setExperiences([]); }
       else { setExperiences(res.experiences); setSafetyExperiences([]); }
     } catch {
       if (requestId !== requestIdRef.current) return;
       if (!silent) setError('Could not load your experiences. Try again.');
     } finally {
-      if (requestId === requestIdRef.current && !silent) setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   }, [accountId]);
 
@@ -59,6 +63,7 @@ export default function MyExperiences() {
     if (gate || safetyOnly) return;
     const socket = getRealtimeSocket();
     const onChange = () => void load(tab, true);
+    socket.on('connect', onChange);
     socket.on('experience:request', onChange);
     socket.on('experience:approved', onChange);
     socket.on('experience:declined', onChange);
@@ -66,6 +71,7 @@ export default function MyExperiences() {
     socket.on('experience:removed', onChange);
     socket.on('experience:guest-left', onChange);
     return () => {
+      socket.off('connect', onChange);
       socket.off('experience:request', onChange);
       socket.off('experience:approved', onChange);
       socket.off('experience:declined', onChange);
@@ -98,7 +104,7 @@ export default function MyExperiences() {
           ‹ Back
         </button>
         <h1 className="text-xs font-medium uppercase tracking-[0.3em] text-gold-300">
-          My experiences
+          My Plans
         </h1>
         <div className="w-12" />
       </header>
@@ -108,12 +114,12 @@ export default function MyExperiences() {
           {(['hosted', 'joined'] as const).map((t) => (
             <button
               key={t}
-              onClick={() => setTab(t)}
+              onClick={() => setParams({tab:t}, {replace:true})}
               className={`rounded-full py-2.5 text-xs font-semibold uppercase tracking-[0.18em] transition ${
                 tab === t ? 'bg-gold-400 text-ink-950' : 'text-white/60 hover:text-white'
               }`}
             >
-              {t === 'hosted' ? 'Hosting' : 'Joined'}
+              {t === 'hosted' ? 'Hosting' : 'My requests'}
             </button>
           ))}
         </div>
@@ -122,6 +128,7 @@ export default function MyExperiences() {
         {!loading && !error && safetyOnly && safetyExperiences.map((exp) => <section key={exp.id} className="mb-3 rounded-2xl border border-white/10 p-4"><h2 className="font-semibold">{exp.title}</h2><p className="text-sm text-white/70">{formatExperienceDate(exp.startsAt)} · {experienceStatusLabel(exp.status)}</p><button type="button" disabled={busy || !exp.isActive} className="btn-gold-outline mt-3 min-h-11 w-full" onClick={() => void safeExit(exp)}>{tab === 'hosted' ? 'Cancel experience' : 'Withdraw from experience'}</button></section>)}
         {!loading && !error && safetyOnly && safetyExperiences.length === 0 && <p>No existing plans need safety action.</p>}
         {!loading && !error && gate && !safetyOnly && <p>Safety plan access is currently unavailable.</p>}
+        {!loading && !error && !safetyOnly && !gate && !statusAvailable && <p className="mb-4 text-xs text-white/60">Some request statuses are unavailable. Open a plan for details.</p>}
         {loading && (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
@@ -152,7 +159,7 @@ export default function MyExperiences() {
           <div className="mt-12 flex flex-col items-center gap-4 text-center">
             <SimpLogo size={48} variant="emblem" />
             <h3 className="display-heading text-xl font-light">
-              {tab === 'hosted' ? 'Nothing hosted yet' : 'No plans joined yet'}
+              {tab === 'hosted' ? 'Nothing hosted yet' : 'No plans listed yet'}
             </h3>
             <p className="max-w-xs text-sm text-white/60">
               {tab === 'hosted'
@@ -199,7 +206,7 @@ export default function MyExperiences() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="line-clamp-1 text-sm font-semibold text-white">{exp.title}</h3>
+                    <h3 className="line-clamp-1 text-sm font-semibold text-white">{exp.title}{exp.isDemo && <span className="ml-2 text-xs text-gold-300">(Sample)</span>}</h3>
                     <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] ${experienceStatusStyle(exp.status)}`}>
                       {experienceStatusLabel(exp.status)}
                     </span>
@@ -208,7 +215,7 @@ export default function MyExperiences() {
                     {exp.city} · {formatExperienceDate(exp.startsAt)}
                   </p>
                   <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-gold-200">
-                    {exp.capacity ? `${exp.approvedCount}/${exp.capacity} spots` : `${exp.approvedCount} joined`}
+                    {planActionLabel(exp,tab) ?? (exp.capacity ? `${exp.approvedCount}/${exp.capacity} approved spots` : `${exp.approvedCount} approved`)}
                   </p>
                 </div>
               </motion.button>

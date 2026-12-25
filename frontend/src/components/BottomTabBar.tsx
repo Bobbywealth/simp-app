@@ -2,13 +2,13 @@ import { NavLink, useLocation } from 'react-router-dom';
 
 const TABS = [
   { to: '/experiences', label: 'Plans', path: 'M9 5h6v4H9V5Zm-4 6h14v9H5v-9Zm2 2v5h10v-5H7Z' },
-  { to: '/discover', label: 'Explore', path: 'M12 21s7-4.35 7-11V5l-7-3-7 3v5c0 6.65 7 11 7 11Zm0-5.5 3-3-3-3-3 3 3 3Z' },
-  { to: '/live', label: 'Live', path: 'M9 8.5v7l6-3.5-6-3.5ZM5.5 5.5h13v13h-13v-13Z' },
+  { to: '/experiences/mine', label: 'My Plans', path: 'M4 5h16v16H4ZM8 2v6M16 2v6M4 11h16' },
   { to: '/messages', label: 'Chats', path: 'M4 5.5h16v11H8l-4 3v-14Z' },
+  { to: '/matches', label: 'Matches', path: 'M12 21 4 13a5 5 0 0 1 8-6 5 5 0 0 1 8 6Z' },
   { to: '/profile', label: 'Profile', path: 'M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8ZM5 21c.8-4 3.1-6 7-6s6.2 2 7 6H5Z' },
 ] as const;
 
-const PRIMARY_PATHS = new Set(['/home', '/discover', '/matches', '/messages', '/live', '/profile', '/experiences', '/experiences/mine']);
+const PRIMARY_PATHS = new Set(['/home', '/discover', '/explore', '/matches', '/messages', '/live', '/profile', '/experiences', '/experiences/mine']);
 
 export function BottomTabBar({ messageCount = 0 }: { messageCount?: number }) {
   const location = useLocation();
@@ -27,7 +27,7 @@ export function BottomTabBar({ messageCount = 0 }: { messageCount?: number }) {
               key={tab.to}
               to={tab.to}
               aria-label={`${tab.label}${badge ? `, ${badge} unread` : ''}`}
-              end={tab.to === '/profile'}
+              end={tab.to === '/profile' || tab.to === '/experiences'}
               className={({ isActive }) =>
                 `relative flex min-h-[62px] flex-col items-center justify-center gap-1 text-[9px] font-semibold uppercase tracking-[0.14em] transition duration-300 active:scale-95 ${isActive ? 'text-gold-200' : 'text-white/60 hover:text-white/80'}`
               }
