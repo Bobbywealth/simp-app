@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useEffect, useState, type ErrorInfo, type Re
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'framer-motion';
 import { useAuth } from './store/auth';
+import { memberGateEpoch } from './store/memberGate';
 import { ensurePushTokenRegistered, getDeviceContext } from './capacitor';
 import { registerPushToken } from './api/notifications';
 import { AppShell } from './components/AppShell';
@@ -67,23 +68,26 @@ export default function App() {
   // we can `await getDeviceContext()` without changing the effect's
   // callback shape (returns void cleanup).
   useEffect(() => {
-    if (!ready || !user) return;
+    if (!ready || !user || useAuth.getState().loggingOut) return;
+    const epoch = memberGateEpoch();
     let cancelled = false;
+    const current = () => !cancelled && !useAuth.getState().loggingOut && useAuth.getState().user?.id === user.id && memberGateEpoch() === epoch;
     void (async () => {
       try {
         const device = await getDeviceContext();
+        if (!current()) return;
         await ensurePushTokenRegistered({
           onToken: async (token) => {
-            if (cancelled) return;
+            if (!current()) throw new Error('Account changed.');
             try {
-              await registerPushToken({ token, ...device });
-            } catch {
-              // Network errors / race conditions on cold launch are
-              // acceptable — the next launch will retry.
+              await registerPushToken({ token, expectedUserId: user.id, ...device });
+            } catch (error) {
+              // The next launch retries transient failures; preserve conflict code for safe rotation.
+              throw error;
             }
           },
           onRoute: (route) => {
-            if (cancelled) return;
+            if (!current()) return;
             try {
               navigate(route);
             } catch {
