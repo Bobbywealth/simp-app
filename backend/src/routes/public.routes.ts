@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../config/db.js';
+import { currentDocQuery } from '../services/member-eligibility.service.js';
 
 /**
  * Public, unauthenticated endpoints that serve the legal documents as
@@ -11,7 +12,7 @@ import { prisma } from '../config/db.js';
  *
  * The /legal/tos.json and /legal/privacy.json variants (auth-required)
  * already exist in legal.routes.ts — this module serves the same
- * content but as a public, cacheable HTML page with the brand styling.
+ * content as a public HTML page with brand styling; no stale cached document at a policy cutover.
  */
 
 export const publicRouter = Router();
@@ -262,10 +263,10 @@ function renderPage(opts: {
  * either form.
  */
 publicRouter.get(['/terms', '/legal/tos.html'], async (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const tos = await prisma.tosVersion.findFirst({
-      where: { type: 'tos' },
-      orderBy: { effectiveAt: 'desc' },
+      ...currentDocQuery('tos'),
     });
     if (!tos) {
       res.status(404).type('html').send('<h1>Terms of Service not yet published.</h1>');
@@ -273,7 +274,6 @@ publicRouter.get(['/terms', '/legal/tos.html'], async (_req, res, next) => {
     }
     res
       .type('html')
-      .set('Cache-Control', 'public, max-age=300, s-maxage=3600')
       .send(
         renderPage({
           title: 'Terms of Service',
@@ -292,10 +292,10 @@ publicRouter.get(['/terms', '/legal/tos.html'], async (_req, res, next) => {
  * GET /legal/privacy.html — public HTML view of the current Privacy Policy.
  */
 publicRouter.get(['/privacy', '/legal/privacy.html'], async (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const privacy = await prisma.tosVersion.findFirst({
-      where: { type: 'privacy' },
-      orderBy: { effectiveAt: 'desc' },
+      ...currentDocQuery('privacy'),
     });
     if (!privacy) {
       res
@@ -306,7 +306,6 @@ publicRouter.get(['/privacy', '/legal/privacy.html'], async (_req, res, next) =>
     }
     res
       .type('html')
-      .set('Cache-Control', 'public, max-age=300, s-maxage=3600')
       .send(
         renderPage({
           title: 'Privacy Policy',
