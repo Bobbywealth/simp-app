@@ -688,6 +688,9 @@ function experiencesFixture(overrides = {}) {
       "../services/notification.service.js": { notify: async () => ({}) },
       "../sockets/realtime.js": { getRealtimeServer: () => null },
       "../utils/demo-accounts.js": source("backend/src/utils/demo-accounts.ts"),
+      "../services/photo-visibility.js": source("backend/src/services/photo-visibility.ts", {
+        "../config/env.js": { env: { PHOTO_REQUIRE_APPROVAL: true } },
+      }),
     },
   );
   const app = express();
