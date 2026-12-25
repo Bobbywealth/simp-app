@@ -5,6 +5,11 @@ import App from './App';
 import { initNative } from './capacitor';
 import { initSentry, SentryErrorBoundary, isSentryActive } from './lib/sentry';
 import './styles/globals.css';
+import { clearLegacyProfileDraft } from './lib/profilePrivacy';
+
+// The old editor wrote a shared local draft with date of birth and photos,
+// but never restored it. Remove only that obsolete key on every app launch.
+clearLegacyProfileDraft();
 
 // Initialize Sentry before anything else so any errors during init
 // get reported. No-op if VITE_SENTRY_DSN is unset.
