@@ -3,6 +3,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import webpush, { type PushSubscription as WebPushSubscription } from 'web-push';
 import { prisma } from '../config/db.js';
 import { env } from '../config/env.js';
+import { validatedWebPushEndpoint, webPushAgent } from '../utils/web-push-endpoint.js';
 import { logger } from '../utils/logger.js';
 
 type PushPayload = {
@@ -86,23 +87,25 @@ type StoredToken = {
   subscription: unknown;
   endpoint: string | null;
   deviceId: string | null;
+  sessionFamilyId: string | null;
   platform: 'IOS' | 'ANDROID' | 'WEB';
 };
 
 async function loadTokens(userId: string): Promise<StoredToken[]> {
   const tokens = await prisma.pushToken.findMany({
     where: { userId, active: true, user: { status: 'ACTIVE', deletedAt: null } },
-    select: { id: true, token: true, subscription: true, endpoint: true, deviceId: true, platform: true },
+    select: { id: true, token: true, subscription: true, endpoint: true, deviceId: true, sessionFamilyId: true, platform: true },
   });
-  if (!tokens.some((token) => token.platform !== 'WEB')) return tokens;
+  if (!tokens.length) return tokens;
   // The provider token is not proof of a current login. A remote signout,
   // session expiry or previous client can leave a stale active token.
   const sessions = await prisma.refreshToken.findMany({
-    where: { userId, revokedAt: null, expiresAt: { gt: new Date() }, platform: { in: ['IOS', 'ANDROID'] }, deviceId: { not: null } },
-    select: { deviceId: true, platform: true },
+    where: { userId, revokedAt: null, reuseDetectedAt: null, expiresAt: { gt: new Date() }, platform: { in: ['IOS', 'ANDROID', 'WEB'] } },
+    select: { deviceId: true, platform: true, familyId: true },
   });
-  return tokens.filter((token) => token.platform === 'WEB' ||
-    (Boolean(token.deviceId) && sessions.some((session) => session.deviceId === token.deviceId && session.platform === token.platform)));
+  return tokens.filter((token) => token.platform === 'WEB'
+    ? Boolean(token.sessionFamilyId) && sessions.some((session) => session.platform === 'WEB' && session.familyId === token.sessionFamilyId)
+    : Boolean(token.deviceId) && sessions.some((session) => session.deviceId === token.deviceId && session.platform === token.platform));
 }
 
 async function sendFirebase(token: StoredToken, payload: PushPayload): Promise<'ok' | 'gone' | 'failed'> {
@@ -132,18 +135,25 @@ async function sendFirebase(token: StoredToken, payload: PushPayload): Promise<'
 }
 
 async function sendWebPush(token: StoredToken, payload: PushPayload): Promise<'ok' | 'gone' | 'failed'> {
-  if (!token.subscription || !token.endpoint) return 'gone';
+  const subscription = token.subscription as Partial<WebPushSubscription> | null;
+  const endpoint = token.endpoint && validatedWebPushEndpoint(token.endpoint);
+  if (!endpoint || !subscription || typeof subscription.endpoint !== 'string' ||
+      validatedWebPushEndpoint(subscription.endpoint) !== endpoint ||
+      typeof subscription.keys?.auth !== 'string' || typeof subscription.keys?.p256dh !== 'string') {
+    logger.warn({ event: 'webpush_endpoint_rejected' });
+    return 'failed';
+  }
   try {
     await webpush.sendNotification(
-      token.subscription as WebPushSubscription,
+      { endpoint, keys: subscription.keys } as WebPushSubscription,
       JSON.stringify({
-        title: payload.title,
-        body: payload.body,
-        data: payload.data ?? {},
+        title: 'SIMP',
+        body: 'You have a new notification.',
+        data: { route: '/notifications' },
         icon: '/icons/icon-192.png',
         badge: '/icons/icon-192.png',
       }),
-      { TTL: 60 * 60 },
+      { TTL: 60 * 60, timeout: 5_000, agent: webPushAgent },
     );
     return 'ok';
   } catch (error) {
