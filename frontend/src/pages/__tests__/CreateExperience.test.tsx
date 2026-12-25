@@ -45,6 +45,15 @@ describe('hosting a real plan',()=>{
   expect(screen.getByLabelText('Date & time')).toHaveValue('');
   expect(createExperience).not.toHaveBeenCalled();
  });
+ it('uses a saved profile city without GPS and lets the member broaden to all cities',async()=>{
+  useAuth.setState({user:{id:'fixture-account',profile:{city:'Test home city'}} as NonNullable<ReturnType<typeof useAuth.getState>['user']>});
+  route('/experiences');
+  await screen.findByText('Showing plans in Test home city');
+  expect(listExperiences).toHaveBeenCalledWith(expect.objectContaining({city:'Test home city'}));
+  fireEvent.click(screen.getByRole('button',{name:'Show all cities'}));
+  await screen.findByText('Showing plans in all cities');
+  expect(listExperiences).toHaveBeenLastCalledWith(expect.objectContaining({city:undefined}));
+ });
  it('preserves custom title and category when selecting a starter',async()=>{
   route('/experiences/new?starter=coffee');
   await screen.findByText('You + one guest');

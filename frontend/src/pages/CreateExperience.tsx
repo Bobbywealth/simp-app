@@ -19,18 +19,18 @@ function toLocalInputValue(date: Date): string {
 }
 
 export default function CreateExperience() {
-  const accountId = useAuth(state => state.user?.id);
-  return <CreateExperienceForm key={accountId ?? 'signed-out'} accountId={accountId} />;
+  const user = useAuth(state => state.user);
+  return <CreateExperienceForm key={user?.id ?? 'signed-out'} accountId={user?.id} profileCity={user?.profile?.city ?? ''} />;
 }
 
-function CreateExperienceForm({ accountId }: {accountId?: string}) {
+function CreateExperienceForm({ accountId, profileCity }: {accountId?: string; profileCity:string}) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const initialStarter = planStarter(params.get('starter'));
   const [selectedStarter, setSelectedStarter] = useState<PlanStarter | undefined>(initialStarter);
   const [title, setTitle] = useState<string>(initialStarter?.title ?? '');
   const [category, setCategory] = useState<ExperienceCategory | null>(initialStarter?.category ?? null);
-  const [city, setCity] = useState((params.get('city') ?? '').trim().slice(0,60));
+  const [city, setCity] = useState((params.get('city') ?? profileCity).trim().slice(0,60));
   const [startsAt, setStartsAt] = useState('');
   const [capacity, setCapacity] = useState(LEGACY_MIN_CAPACITY);
   const [capabilities, setCapabilities] = useState<PublishCapabilities | null>(null);

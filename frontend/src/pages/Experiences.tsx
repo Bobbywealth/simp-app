@@ -17,15 +17,21 @@ import { MyPlanPreview } from '../components/MyPlanPreview';
 import { PlanStarters } from '../components/PlanStarters';
 import { starterLink } from '../lib/plan-starters';
 import { SimpLogo } from '../components/SimpLogo';
+import { useAuth } from '../store/auth';
 
 const PAGE_SIZE = 12;
 
 export default function Experiences() {
+  const user = useAuth(state => state.user);
+  return <ExperienceFeed key={user?.id ?? 'signed-out'} profileCity={user?.profile?.city ?? ''} />;
+}
+
+function ExperienceFeed({profileCity}: {profileCity: string}) {
   const navigate = useNavigate();
   const [experiences, setExperiences] = useState<Experience[]>([]);
   const [params] = useSearchParams();
   const initialCategory = params.get('category');
-  const initialCity = (params.get('city') ?? '').trim().slice(0,80);
+  const initialCity = (params.get('city') ?? profileCity).trim().slice(0,80);
   const [category, setCategory] = useState<ExperienceCategory | null>(() => EXPERIENCE_CATEGORY_OPTIONS.some((x) => x.value === initialCategory) ? initialCategory as ExperienceCategory : null);
   const [cityInput, setCityInput] = useState(initialCity);
   const [city, setCity] = useState(initialCity);
@@ -86,7 +92,7 @@ export default function Experiences() {
 
   function submitCity(e: React.FormEvent) {
     e.preventDefault();
-    setCity(cityInput.trim());
+    setCity(cityInput.trim().slice(0,80));
   }
 
   function loadMore() {
@@ -120,6 +126,7 @@ export default function Experiences() {
           <div className="relative">
             <input
               value={cityInput}
+              maxLength={80}
               onChange={(e) => { setCityInput(e.target.value); if (!e.target.value.trim()) setCity(''); }}
               placeholder="Search by city…"
               aria-label="Search experiences by city"
@@ -136,6 +143,10 @@ export default function Experiences() {
             </button>
           </div>
         </form>
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <p className="min-w-0 break-words text-xs text-white/70" role="status">{city ? 'Showing plans in ' + city : 'Showing plans in all cities'}</p>
+          {city && <button type="button" className="min-h-11 shrink-0 text-xs font-semibold text-gold-300" onClick={() => { setCity(''); setCityInput(''); }}>Show all cities</button>}
+        </div>
 
         <div className="mb-6 flex flex-wrap gap-2">
           <button
