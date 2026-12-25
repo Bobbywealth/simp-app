@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   listExperiences,
@@ -9,10 +9,11 @@ import {
 import {
   EXPERIENCE_CATEGORY_LABELS,
   EXPERIENCE_CATEGORY_OPTIONS,
-  categoryGradient,
   formatExperienceDate,
   formatExperiencePrice,
 } from '../lib/experiences';
+import { ExperienceCover } from '../components/ExperienceCover';
+import { MyPlanPreview } from '../components/MyPlanPreview';
 import { SimpLogo } from '../components/SimpLogo';
 
 const PAGE_SIZE = 12;
@@ -20,9 +21,12 @@ const PAGE_SIZE = 12;
 export default function Experiences() {
   const navigate = useNavigate();
   const [experiences, setExperiences] = useState<Experience[]>([]);
-  const [category, setCategory] = useState<ExperienceCategory | null>(null);
-  const [cityInput, setCityInput] = useState('');
-  const [city, setCity] = useState('');
+  const [params] = useSearchParams();
+  const initialCategory = params.get('category');
+  const initialCity = (params.get('city') ?? '').trim().slice(0,80);
+  const [category, setCategory] = useState<ExperienceCategory | null>(() => EXPERIENCE_CATEGORY_OPTIONS.some((x) => x.value === initialCategory) ? initialCategory as ExperienceCategory : null);
+  const [cityInput, setCityInput] = useState(initialCity);
+  const [city, setCity] = useState(initialCity);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -94,36 +98,27 @@ export default function Experiences() {
       <div className="pointer-events-none absolute inset-0 bg-ink-radial" />
 
       <header className="relative z-10 flex items-center justify-between px-6 pt-safe pt-6">
-        <button
-          onClick={() => navigate('/home')}
-          className="text-xs font-medium uppercase tracking-[0.2em] text-white/60 hover:text-white"
-        >
-          ‹ Back
-        </button>
-        <h1 className="text-xs font-medium uppercase tracking-[0.3em] text-gold-300">
-          Experiences
-        </h1>
-        <button
-          onClick={() => navigate('/experiences/mine')}
-          className="text-xs font-medium uppercase tracking-[0.2em] text-white/60 hover:text-white"
-        >
-          Mine
-        </button>
+        <div className="flex items-center gap-2"><SimpLogo size={32} variant="emblem" /><span className="text-xs font-semibold tracking-widest text-gold-300">SIMP</span></div>
+        <Link to="/notifications" className="flex min-h-11 items-center text-xs font-medium text-white/70">Notifications</Link>
       </header>
 
-      <main className="relative z-10 px-6 pt-6 pb-28">
+      <main className="relative z-10 mx-auto max-w-5xl px-6 pt-6 pb-28">
         <div className="mb-6">
-          <h2 className="display-heading text-2xl font-light">Host the date, not just the match</h2>
-          <p className="mt-1 text-sm text-white/60">
-            Real plans, hosted by real people. Request a spot and show up.
-          </p>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-gold-300">Meet through experiences</p>
+          <h1 className="display-heading text-4xl font-light">Make a plan.<br />Meet your people.</h1>
+          <p className="mt-3 text-sm leading-relaxed text-white/70">Choose something you want to do, ask to join, or host your own. If you both want to meet again afterward, connect privately.</p>
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <Link to="/experiences/new" className="btn-gold flex min-h-12 items-center justify-center text-center">+ Host a plan</Link>
+            <Link to="/experiences/mine" className="btn-gold-outline flex min-h-12 items-center justify-center text-center">My Plans</Link>
+          </div>
         </div>
-
+        <MyPlanPreview />
+        <div className="mb-4 flex items-center justify-between gap-3"><h2 className="display-heading text-2xl">Discover plans</h2><span className="text-xs text-white/60">Upcoming</span></div>
         <form onSubmit={submitCity} className="mb-4">
           <div className="relative">
             <input
               value={cityInput}
-              onChange={(e) => setCityInput(e.target.value)}
+              onChange={(e) => { setCityInput(e.target.value); if (!e.target.value.trim()) setCity(''); }}
               placeholder="Search by city…"
               aria-label="Search experiences by city"
               className="input-luxe w-full pr-12"
@@ -197,11 +192,11 @@ export default function Experiences() {
         {showEmpty && (
           <div className="mt-12 flex flex-col items-center gap-4 text-center">
             <SimpLogo size={48} variant="emblem" />
-            <h3 className="display-heading text-xl font-light">No experiences yet</h3>
+            <h3 className="display-heading text-xl font-light">{city || category ? "No matching plans" : "No upcoming plans listed yet"}</h3>
             <p className="max-w-xs text-sm text-white/60">
               {city || category
-                ? 'Nothing matches those filters. Try another city or category.'
-                : 'Be the first to plan something worth showing up for.'}
+                ? 'Try another city or category, or host your own.'
+                : 'Start with coffee, dinner or an activity you already enjoy. Guests request to join, and you choose who comes.'}
             </p>
             <button
               onClick={() => navigate('/experiences/new')}
@@ -232,15 +227,13 @@ export default function Experiences() {
             )}
           </>
         )}
+        <nav aria-label="More ways to connect" className="mt-8 flex flex-wrap gap-3 border-t border-white/10 pt-4">
+          <Link className="flex min-h-11 items-center px-2 text-sm text-gold-300" to="/matches">Matches</Link>
+          <Link className="flex min-h-11 items-center px-2 text-sm text-gold-300" to="/live">Live</Link>
+          <Link className="flex min-h-11 items-center px-2 text-sm text-gold-300" to="/home">Account overview</Link>
+          <Link className="flex min-h-11 items-center px-2 text-sm text-gold-300" to="/settings">Settings &amp; safety</Link>
+        </nav>
       </main>
-
-      <button
-        onClick={() => navigate('/experiences/new')}
-        aria-label="Host a new experience"
-        className="simp-host-fab fixed right-6 z-30 flex h-14 items-center gap-2 rounded-full bg-gold-gradient px-5 text-sm font-bold text-ink-950 shadow-[0_18px_40px_-12px_rgba(214,172,63,0.6)] transition active:scale-95"
-      >
-        <span className="text-xl leading-none">+</span> Host
-      </button>
     </div>
   );
 }
@@ -266,22 +259,7 @@ function ExperienceCard({
       className="w-full overflow-hidden rounded-2xl border border-white/10 bg-ink-900/60 text-left transition hover:border-gold-400/40"
     >
       <div className="simp-dark relative aspect-[16/10] overflow-hidden">
-        {experience.imageUrl ? (
-          <img
-            src={experience.imageUrl}
-            alt={experience.title}
-            className="h-full w-full object-cover"
-            loading="lazy"
-            onError={(e) => {
-              (e.target as HTMLImageElement).style.display = 'none';
-            }}
-          />
-        ) : null}
-        <div className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${categoryGradient(experience.category)} ${experience.imageUrl ? 'absolute inset-0 -z-10' : ''}`}>
-          <span className="text-xs font-semibold uppercase tracking-[0.3em] text-gold-200">
-            {EXPERIENCE_CATEGORY_LABELS[experience.category]}
-            </span>
-          </div>
+        <ExperienceCover imageUrl={experience.imageUrl} category={experience.category} title={experience.title} className="absolute inset-0" />
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
         <span className="absolute left-3 top-3 rounded-full border border-gold-300/40 bg-black/60 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-gold-200 backdrop-blur">
           {EXPERIENCE_CATEGORY_LABELS[experience.category]}
@@ -293,7 +271,7 @@ function ExperienceCard({
         )}
       </div>
       <div className="p-4">
-        <h3 className="line-clamp-1 text-base font-semibold text-white">{experience.title}</h3>
+        <h3 className="line-clamp-1 text-base font-semibold text-white">{experience.title}{experience.isDemo && <span className="ml-2 text-xs text-gold-300">(Sample)</span>}</h3>
         <p className="mt-1 text-xs text-white/60">
           {experience.city} · {formatExperienceDate(experience.startsAt)}
         </p>

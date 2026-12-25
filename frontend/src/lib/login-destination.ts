@@ -8,7 +8,7 @@ export function loginDestination(
   if (!onboardingComplete) return "/profile-setup";
   if (
     typeof from === "string" &&
-    /^\/(?:home|discover|explore|matches|messages|live|profile|settings|notifications|experiences|verify|licenses|admin)(?:[/?#]|$)/.test(
+    /^\/(?:home|discover|explore|matches|messages|live|profile|settings|notifications|experiences|verify|licenses|admin|member-safety)(?:[/?#]|$)/.test(
       from,
     ) &&
     !from.includes("\\")

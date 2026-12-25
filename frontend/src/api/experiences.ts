@@ -16,7 +16,7 @@ const safeCover = <T extends { imageUrl: string | null }>(row: T): T => ({
   ...row, imageUrl: row.imageUrl === 'https://mysimp.com/landing/rooftop-dinner.png' ? row.imageUrl : null,
 });
 
-export type ExperienceStatus = 'OPEN' | 'FULL' | 'CANCELLED' | 'COMPLETED';
+export type ExperienceStatus = 'DRAFT' | 'OPEN' | 'FULL' | 'CANCELLED' | 'COMPLETED';
 
 export type ExperienceRequestStatus = 'PENDING' | 'APPROVED' | 'DECLINED' | 'CANCELLED';
 
@@ -45,6 +45,10 @@ export interface Experience {
   logistics: string | null;
   /** True for sample plans, which only test accounts can see. */
   isDemo?: boolean;
+  myRequestStatus?: 'PENDING' | 'APPROVED';
+  pendingRequestCount?: number;
+  seeAgainOpen?: boolean;
+  isActive?: boolean;
 }
 
 export interface MyExperienceRequest {
@@ -141,7 +145,7 @@ export function listExperiences(params: ListExperiencesParams = {}) {
 
 export type SafetyExperience = Pick<Experience, 'id' | 'title' | 'category' | 'city' | 'startsAt' | 'status'> & { isActive: boolean };
 export function getMyExperiences(role: 'hosted' | 'joined') {
-  return apiFetch<{ experiences: Experience[]; safetyOnly?: false } | { experiences: SafetyExperience[]; safetyOnly: true }>(`/experiences/mine?role=${role}`).then((r) => r.safetyOnly ? r : { ...r, experiences: r.experiences.map(safeCover) });
+  return apiFetch<{ experiences: Experience[]; safetyOnly?: false; requestStatusesIncluded?: boolean } | { experiences: SafetyExperience[]; safetyOnly: true }>(`/experiences/mine?role=${role}`).then((r) => r.safetyOnly ? r : { ...r, experiences: r.experiences.map(safeCover) });
 }
 
 export function getExperience(id: string) {

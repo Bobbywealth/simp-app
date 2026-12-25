@@ -249,29 +249,24 @@ function showShell(state, route = "/home") {
     ),
   );
 }
-test("desktop navigation exposes every core feature", async () => {
+test("desktop navigation exposes Plans first and all core features", async () => {
   const state = shell();
   showShell(state);
-  await screen.findByRole("navigation", { name: "Desktop primary" });
-  for (const item of [
-    "Overview",
-    "Experiences",
-    "Discover",
-    "Matches",
-    "Messages",
-    "Live",
-  ])
-    assert.ok(
-      screen
-        .getAllByRole("link")
-        .find((link) => link.textContent.startsWith(item)),
-    );
+  const nav = await screen.findByRole("navigation", { name: "Desktop primary" });
+  const links = [...nav.querySelectorAll("a")];
+  assert.deepEqual(links.map((link) => link.getAttribute("href")), [
+    "/experiences", "/experiences/mine", "/matches", "/messages", "/live", "/home",
+  ]);
+  assert.deepEqual(links.slice(0,3).map((link) => link.textContent.trim()), ["Plans","My Plans","Matches"]);
 });
-test("mobile retains five native tabs", async () => {
+test("mobile retains five native tabs with Plans and My Plans first", async () => {
   const state = shell();
-  showShell(state);
+  showShell(state, "/experiences/mine");
   const nav = await screen.findByRole("navigation", { name: "Primary" });
-  assert.equal(nav.querySelectorAll("a").length, 5);
+  const links = [...nav.querySelectorAll("a")];
+  assert.deepEqual(links.map((link) => link.getAttribute("href")), ["/experiences","/experiences/mine","/messages","/matches","/profile"]);
+  assert.equal(links[0].hasAttribute("aria-current"), false);
+  assert.equal(links[1].getAttribute("aria-current"), "page");
 });
 test("desktop navigation persists on conversation details", async () => {
   showShell(shell(), "/messages/c1");
@@ -1166,7 +1161,7 @@ test("one failed home API does not discard other account data", async () => {
   render(React.createElement(MemoryRouter, null, React.createElement(C)));
   assert.ok(await screen.findByRole("status"));
   assert.ok(screen.getByText("0% complete"));
-  assert.ok(screen.getByRole("button", { name: "Browse experiences" }));
+  assert.ok(screen.getByRole("button", { name: "Browse plans" }));
 });
 
 test("desktop message link keeps its name with unread badge", async () => {

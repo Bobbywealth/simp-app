@@ -248,7 +248,7 @@ export default function MatchDetail() {
             className="mx-6 max-w-sm rounded-2xl border border-white/10 bg-ink-900 p-6 text-center"
           >
             <p className="text-sm text-white/90">
-              Unmatch with {u.displayName}? You won&apos;t see them again in your deck.
+              Unmatch with {u.displayName}? You won&apos;t be able to message through this match.
             </p>
             <div className="mt-4 flex gap-2">
               <button

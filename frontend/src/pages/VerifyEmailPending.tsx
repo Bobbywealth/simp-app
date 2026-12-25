@@ -39,7 +39,7 @@ export default function VerifyEmailPending() {
         // previously recorded member gate; verification alone is not enough.
         await checkMemberEligibility();
         if (epoch !== memberGateEpoch()) return;
-        navigate(current.profile && current.onboardingCompletedAt ? '/home' : '/profile-setup', { replace: true });
+        navigate(current.profile && current.onboardingCompletedAt ? '/experiences' : '/profile-setup', { replace: true });
       } else {
         setMessage('Your email is not verified yet. Open the link in your inbox, then check again.');
       }

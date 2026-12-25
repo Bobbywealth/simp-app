@@ -9,6 +9,7 @@ import { AppShell } from './components/AppShell';
 import { InstallPrompt } from './components/InstallPrompt';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PageTransition } from './components/PageTransition';
+import { PlansAlias } from './components/PlansAlias';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { usePageViewTracker, useAppLifecycleTracker } from './lib/analytics-pageview';
@@ -28,8 +29,6 @@ const Live = lazy(() => import('./pages/Live'));
 const ProfileView = lazy(() => import('./pages/ProfileView'));
 const ProfileEdit = lazy(() => import('./pages/ProfileEdit'));
 const Settings = lazy(() => import('./pages/Settings'));
-const Discover = lazy(() => import('./pages/Discover'));
-const Explore = lazy(() => import('./pages/Explore'));
 const LiveStream = lazy(() => import('./pages/LiveStream'));
 const Matches = lazy(() => import('./pages/Matches'));
 const MatchDetail = lazy(() => import('./pages/MatchDetail'));
@@ -186,8 +185,8 @@ export default function App() {
               <Route path="/profile/edit" element={<ProtectedRoute recoveryAllowed><ProfileEdit /></ProtectedRoute>} />
               <Route path="/settings" element={<ProtectedRoute recoveryAllowed allowUnverified><Settings /></ProtectedRoute>} />
               <Route path="/verify" element={<ProtectedRoute requireOnboarding><Verification /></ProtectedRoute>} />
-              <Route path="/discover" element={<ProtectedRoute requireOnboarding><Discover /></ProtectedRoute>} />
-              <Route path="/explore" element={<ProtectedRoute requireOnboarding><Explore /></ProtectedRoute>} />
+              <Route path="/discover" element={<ProtectedRoute requireOnboarding><PlansAlias /></ProtectedRoute>} />
+              <Route path="/explore" element={<ProtectedRoute requireOnboarding><PlansAlias /></ProtectedRoute>} />
               <Route path="/live" element={<ProtectedRoute requireOnboarding><Live /></ProtectedRoute>} />
               <Route path="/live/:id" element={<ProtectedRoute requireOnboarding><LiveStream /></ProtectedRoute>} />
               <Route path="/matches" element={<ProtectedRoute requireOnboarding><Matches /></ProtectedRoute>} />

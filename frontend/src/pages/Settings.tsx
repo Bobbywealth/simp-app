@@ -11,25 +11,16 @@ import {
   type NotificationPreferences,
 } from '../api/notifications';
 import {
-  getDiscoveryPreferences,
   getMyProfile,
-  updateDiscoveryPreferences,
   updatePresence,
 } from '../api/users';
-import type { DiscoveryPreferences, Profile } from '../types';
+import type { Profile } from '../types';
 import { API_BASE_URL } from '../api/client';
-import { getDeviceContext, requestApproximateLocation, requestNativePushPermission } from '../capacitor';
+import { getDeviceContext, requestNativePushPermission } from '../capacitor';
 import { disconnectRealtime } from '../lib/realtime';
 import { useAuth } from '../store/auth';
 import { memberGateEpoch } from '../store/memberGate';
 
-const DEFAULT_DISCOVERY: DiscoveryPreferences = {
-  minAge: 18,
-  maxAge: 99,
-  maxDistanceKm: null,
-  verifiedOnly: false,
-  interestSlugs: [],
-};
 const DEFAULT_NOTIFICATIONS: NotificationPreferences = {
   matches: true,
   messages: true,
@@ -47,7 +38,6 @@ export default function Settings() {
   const { user, logout } = useAuth();
   const isStaff = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [discovery, setDiscovery] = useState(DEFAULT_DISCOVERY);
   const [notifications, setNotifications] = useState(DEFAULT_NOTIFICATIONS);
   const [blocks, setBlocks] = useState<BlockedUser[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -66,18 +56,16 @@ export default function Settings() {
   useEffect(() => {
     Promise.allSettled([
       getMyProfile(),
-      getDiscoveryPreferences(),
       getNotificationPreferences(),
       listBlocks(),
       listSessions(),
     ])
-      .then(([profileValue, discoveryValue, notificationValue, blockValue, sessionValue]) => {
+      .then(([profileValue, notificationValue, blockValue, sessionValue]) => {
         if (profileValue.status === 'fulfilled') setProfile(profileValue.value);
-        if (discoveryValue.status === 'fulfilled') setDiscovery(discoveryValue.value);
         if (notificationValue.status === 'fulfilled') setNotifications(notificationValue.value);
         if (blockValue.status === 'fulfilled') setBlocks(blockValue.value.blocks);
         if (sessionValue.status === 'fulfilled') setSessions(sessionValue.value.sessions);
-        if ([profileValue, discoveryValue, notificationValue, blockValue, sessionValue].some((v) => v.status === 'rejected')) setError('Some account settings could not load. Safety and deletion actions remain available.');
+        if ([profileValue, notificationValue, blockValue, sessionValue].some((v) => v.status === 'rejected')) setError('Some account settings could not load. Safety and deletion actions remain available.');
       })
       .catch((value) => setError((value as Error).message))
       .finally(() => setLoading(false));
@@ -157,14 +145,6 @@ export default function Settings() {
     } catch (value) {
       setError((value as Error).message);
     }
-  }
-
-  async function saveDiscovery() {
-    await run(
-      'discovery',
-      async () => setDiscovery(await updateDiscoveryPreferences(discovery)),
-      'Discovery preferences saved.',
-    ).catch(() => undefined);
   }
 
   async function requestVerification() {
@@ -288,18 +268,8 @@ export default function Settings() {
           </details>
         </SettingsSection>
 
-        <SettingsSection title="Discovery">
-          <div className="space-y-5 p-4">
-            <div><div className="flex justify-between text-xs"><span>Age range</span><span className="text-gold-200">{discovery.minAge}–{discovery.maxAge === 99 ? '99+' : discovery.maxAge}</span></div><input type="range" min="18" max="98" value={discovery.minAge} onChange={(event) => setDiscovery((value) => ({ ...value, minAge: Math.min(Number(event.target.value), value.maxAge) }))} className="mt-2 w-full accent-gold-400" /><input type="range" min="19" max="99" value={discovery.maxAge} onChange={(event) => setDiscovery((value) => ({ ...value, maxAge: Math.max(Number(event.target.value), value.minAge) }))} className="mt-2 w-full accent-gold-400" /></div>
-            <label className="block text-xs">Maximum distance<select value={discovery.maxDistanceKm ?? ''} onChange={(event) => setDiscovery((value) => ({ ...value, maxDistanceKm: event.target.value ? Number(event.target.value) : null }))} className="input-luxe mt-2 w-full"><option value="">Any distance</option><option value="25">25 km</option><option value="50">50 km</option><option value="100">100 km</option><option value="250">250 km</option></select></label>
-            <Toggle label="Verified profiles only" checked={discovery.verifiedOnly} onChange={(checked) => setDiscovery((value) => ({ ...value, verifiedOnly: checked }))} />
-            <button type="button" onClick={() => void run('location', async () => { const location = await requestApproximateLocation(); setDiscovery(await updateDiscoveryPreferences({ ...discovery, locationLat: location.latitude, locationLng: location.longitude } as DiscoveryPreferences & { locationLat: number; locationLng: number })); }, 'Approximate location updated. Exact coordinates are never shown.').catch(() => undefined)} className="btn-gold-outline w-full py-3 text-xs uppercase tracking-[0.16em]">Update approximate location</button>
-            <button type="button" disabled={busy === 'discovery'} onClick={() => void saveDiscovery()} className="btn-gold w-full py-3 text-xs uppercase tracking-[0.16em]">Save discovery settings</button>
-          </div>
-        </SettingsSection>
-
         <SettingsSection title="Notifications">
-          <div className="divide-y divide-white/[0.06]">{(['matches', 'messages', 'likes', 'live', 'experiences', 'marketing'] as const).map((key) => <div key={key} className="p-4"><Toggle label={key.charAt(0).toUpperCase() + key.slice(1)} checked={notifications[key]} onChange={(checked) => void saveNotifications({ ...notifications, [key]: checked })} /></div>)}</div>
+          <div className="divide-y divide-white/[0.06]">{(['matches', 'messages', 'live', 'experiences', 'marketing'] as const).map((key) => <div key={key} className="p-4"><Toggle label={key.charAt(0).toUpperCase() + key.slice(1)} checked={notifications[key]} onChange={(checked) => void saveNotifications({ ...notifications, [key]: checked })} /></div>)}</div>
           <div className="border-t border-white/[0.06] p-4"><button type="button" disabled={busy === 'push'} onClick={() => void enablePush()} className="btn-gold-outline w-full py-3 text-xs uppercase tracking-[0.16em]">Enable device push</button></div>
         </SettingsSection>
 
