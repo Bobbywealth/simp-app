@@ -38,7 +38,7 @@ export interface LivekitConfig {
 }
 
 export function livekitPublicConfig(): LivekitConfig | null {
-  if (!env.LIVEKIT_URL) return null;
+  if (!env.LIVEKIT_URL || !env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET) return null;
   return {
     url: env.LIVEKIT_URL,
     recordingEnabled: env.LIVEKIT_RECORDING_ENABLED === 'true',
