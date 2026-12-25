@@ -218,6 +218,7 @@ model User {
   broadcastsSent            Broadcast[]                  @relation("BroadcastActor")
   tosAcceptances            TosAcceptance[]
   hostedExperiences         Experience[]                 @relation("HostedExperiences")
+  experiencePublishReceipts ExperiencePublishReceipt[]
   experienceRequests        ExperienceRequest[]
 
   // Required before broadcasting. Birthdate eligibility is separately
@@ -758,6 +759,7 @@ model Experience {
   host     User             @relation("HostedExperiences", fields: [hostId], references: [id], onDelete: Cascade)
   status   ExperienceStatus @default(OPEN)
   requests ExperienceRequest[]
+  publishReceipt ExperiencePublishReceipt?
   venue    String?
   logistics String?
 
@@ -765,6 +767,18 @@ model Experience {
   @@index([category, startsAt])
   @@index([hostId])
   @@index([status, startsAt])
+}
+
+/// Immutable receipt scoped to the host; survives plan removal until account deletion.
+model ExperiencePublishReceipt {
+  hostId       String
+  requestId    String @db.VarChar(128)
+  payloadHash  String @db.VarChar(64)
+  experienceId String? @unique
+  host         User @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  experience   Experience? @relation(fields: [experienceId], references: [id], onDelete: SetNull)
+
+  @@id([hostId, requestId])
 }
 
 model ExperienceRequest {

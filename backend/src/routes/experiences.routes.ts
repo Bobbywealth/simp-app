@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { NotificationType, Prisma } from '@prisma/client';
 import { isTrustedExperienceCover, publicExperience } from '../services/member-media.js';
@@ -265,49 +266,77 @@ const createExperienceSchema = z.object({
   startsAt: z.string().datetime(),
   priceCents: z.number().int().min(0).optional(),
   currency: z.string().regex(/^[A-Z]{3}$/).default('USD'),
-  capacity: z.number().int().min(2).max(50),
+  capacity: z.number().int().min(1).max(50),
+  requestId: z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/).optional(),
   imageUrl: z.string().refine(isTrustedExperienceCover, 'Choose a SIMP cover image.').optional(),
   venue: z.string().trim().min(2).max(200).optional(),
   logistics: z.string().trim().max(2000).optional(),
 });
 
+// Discover support before relying on one-guest capacity or retry semantics.
+experiencesRouter.get('/experiences/publish-capabilities', requireAuth, requireMemberEligibility, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ minGuestCapacity: 1, maxGuestCapacity: 50, requestId: true });
+});
+
 experiencesRouter.post('/experiences', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const input = createExperienceSchema.parse(req.body);
+    const hostId = req.userId!;
     const startsAt = new Date(input.startsAt);
-    if (startsAt <= new Date()) {
-      throw new AppError('starts_at_not_future', 400, 'Experience must start in the future.');
-    }
-    // Hosting eligibility: account must be active and email verified.
-    const host = await prisma.user.findUnique({
-      where: { id: req.userId! },
-      select: { status: true, emailVerified: true },
+    // Canonical validated payload; no duplicate private text in the durable receipt.
+    const data = {
+      title: input.title,
+      description: input.description ?? null,
+      category: input.category,
+      city: input.city,
+      startsAt,
+      priceCents: input.priceCents ?? null,
+      currency: input.currency,
+      capacity: input.capacity,
+      imageUrl: input.imageUrl ?? null,
+      venue: input.venue ?? null,
+      logistics: input.logistics ?? null,
+    };
+    const payloadHash = createHash('sha256').update(JSON.stringify(data)).digest('hex');
+    const result = await prisma.$transaction(async (tx) => {
+      if (input.requestId) {
+        const lockKey = 'simp-plan-publish:' + JSON.stringify([hostId, input.requestId]);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
+      // Recheck the actual session after any lock wait.
+      await assertMemberEligibility(hostId, tx, undefined, req.sessionFamilyId);
+      if (input.requestId) {
+        const prior = await tx.experiencePublishReceipt.findUnique({
+          where: { hostId_requestId: { hostId, requestId: input.requestId } },
+          include: { experience: true },
+        });
+        if (prior) {
+          if (prior.payloadHash !== payloadHash) {
+            throw new AppError('plan_publish_conflict', 409, 'This publish request was already used with different plan details. Check My Plans before trying again.');
+          }
+          if (!prior.experience || prior.experience.hostId !== hostId) {
+            throw new AppError('plan_publish_unavailable', 409, 'This plan was already published but is no longer available.');
+          }
+          return { experience: prior.experience, replayed: true };
+        }
+      }
+      if (startsAt <= new Date()) {
+        throw new AppError('starts_at_not_future', 400, 'Experience must start in the future.');
+      }
+      const experience = await tx.experience.create({
+        data: { ...data, hostId, status: 'OPEN', isActive: true },
+      });
+      if (input.requestId) {
+        await tx.experiencePublishReceipt.create({
+          data: { hostId, requestId: input.requestId, payloadHash, experienceId: experience.id },
+        });
+      }
+      return { experience, replayed: false };
     });
-    if (!host || host.status !== 'ACTIVE') {
-      throw new AppError('host_not_eligible', 403, 'Your account is not eligible to host experiences.');
-    }
-    if (!host.emailVerified) {
-      throw new AppError('host_email_unverified', 403, 'Verify your email before hosting an experience.');
-    }
-    const experience = await prisma.experience.create({
-      data: {
-        title: input.title,
-        description: input.description,
-        category: input.category,
-        city: input.city,
-        startsAt,
-        priceCents: input.priceCents,
-        currency: input.currency,
-        capacity: input.capacity,
-        imageUrl: input.imageUrl,
-        hostId: req.userId!,
-        status: 'OPEN',
-        isActive: true,
-        // venue/logistics added in migration 20261016050000; cast until prisma generate runs on deploy.
-        ...({ venue: input.venue, logistics: input.logistics } as object),
-      } as Parameters<typeof prisma.experience.create>[0]['data'],
-    });
-    res.status(201).json(publicExperience(experience));
+    res.set('Cache-Control', 'no-store');
+    if (result.replayed) res.set('X-Idempotent-Replay', 'true');
+    res.status(result.replayed ? 200 : 201).json(publicExperience(result.experience));
   } catch (error) {
     next(error);
   }
@@ -446,7 +475,7 @@ const updateExperienceSchema = z
     title: z.string().trim().min(2).max(160).optional(),
     description: z.string().trim().max(2000).nullable().optional(),
     startsAt: z.string().datetime().optional(),
-    capacity: z.number().int().min(2).max(50).optional(),
+    capacity: z.number().int().min(1).max(50).optional(),
     imageUrl: z.string().refine(isTrustedExperienceCover, 'Choose a SIMP cover image.').nullable().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: 'Provide at least one field to update.' });
@@ -457,7 +486,9 @@ experiencesRouter.patch('/experiences/:id', requireAuth, requireMemberEligibilit
     const input = updateExperienceSchema.parse(req.body);
     const updated = await prisma.$transaction(async (tx) => {
       await lockPlan(tx,id);
+      await assertMemberEligibility(req.userId!, tx, undefined, req.sessionFamilyId);
       const experience = await getHostedExperience(id, req.userId!, tx);
+      let nextStatus: typeof experience.status | undefined;
 
       if (input.startsAt !== undefined) {
         const startsAt = new Date(input.startsAt);
@@ -476,6 +507,7 @@ experiencesRouter.patch('/experiences/:id', requireAuth, requireMemberEligibilit
             `Capacity cannot be less than the ${approvedCount} already approved guest(s).`,
           );
         }
+        if (experience.status === 'OPEN' || experience.status === 'FULL') nextStatus = input.capacity === approvedCount ? 'FULL' : 'OPEN';
       }
 
       const updated = await tx.experience.update({
@@ -485,23 +517,11 @@ experiencesRouter.patch('/experiences/:id', requireAuth, requireMemberEligibilit
           ...(input.description !== undefined ? { description: input.description } : {}),
           ...(input.startsAt !== undefined ? { startsAt: new Date(input.startsAt) } : {}),
           ...(input.capacity !== undefined ? { capacity: input.capacity } : {}),
+          ...(nextStatus !== undefined ? { status: nextStatus } : {}),
           ...(input.imageUrl !== undefined ? { imageUrl: input.imageUrl } : {}),
         },
       });
 
-      // If capacity was raised on a FULL experience, reopen it.
-      if (input.capacity !== undefined && updated.status === 'FULL') {
-        const approvedCount = await tx.experienceRequest.count({
-          where: { experienceId: id, status: 'APPROVED' },
-        });
-        if (input.capacity > approvedCount) {
-          await tx.experience.update({
-            where: { id: experience.id },
-            data: { status: 'OPEN' },
-          });
-          updated.status = 'OPEN';
-        }
-      }
       return updated;
     });
     res.json(publicExperience(updated));

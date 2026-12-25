@@ -43,6 +43,32 @@ async function main(){
   const past=await plan(h3,true),r8=await guest(past.id,g8,'PENDING');eq((await approve(h3,past.id,r8.id)).status,400);
   const [aa,bb]=await Promise.all([member('interest-a'),member('interest-b')]),p8=await plan(aa);await guest(p8.id,bb);eq((await seen(aa,bb,p8.id)).body.matched,false);eq((await seen(aa,bb,p8.id,false)).body.again,false);eq((await seen(bb,aa,p8.id)).body.matched,false);eq(await prisma.match.findUnique({where:pair(aa,bb)}),null);
   const [la,lb]=await Promise.all([member('legacy-a'),member('legacy-b')]),p9=await plan(la);await guest(p9.id,lb);const legacy=await prisma.match.create({data:{userAId:la,userBId:lb,kind:'MUTUAL',conversation:{create:{}}}});const swipe=await prisma.swipe.create({data:{swiperId:la,swipedId:lb,action:'LIKE'}});eq((await seen(la,lb,p9.id)).body.matched,false);eq((await seen(lb,la,p9.id)).body.matchId,legacy.id);eq((await prisma.match.findUnique({where:pair(la,lb)}))?.experienceId,p9.id);eq(await count(legacy.id),0);eq((await api.delete(`/swipes/${swipe.id}`).set(auth(la))).status,200);eq((await prisma.match.findUnique({where:pair(la,lb)}))?.isActive,true);
+  // Publish identity is durable and scoped to the real authenticated host.
+  const body={title:'Synthetic 1:1 coffee',description:'Synthetic invitation',category:'OTHER',city:'Test city',startsAt:new Date(Date.now()+86400000).toISOString(),capacity:1,venue:'Synthetic private venue',logistics:'Synthetic private instructions',requestId:'publish-fixture-1'};
+  const capabilities=await api.get('/experiences/publish-capabilities').set(auth(h));eq(capabilities.status,200);eq(capabilities.body.minGuestCapacity,1);eq(capabilities.body.requestId,true);
+  eq((await api.get('/experiences/publish-capabilities')).status,401);
+  const pub=await Promise.all([post(h,'/experiences',body),post(h,'/experiences',body),post(h,'/experiences',body)]);
+  eq(pub.filter(r=>r.status===201).length,1);eq(pub.filter(r=>r.status===200).length,2);
+  const published=pub[0]!.body.id;ok(pub.every(r=>r.body.id===published&&r.body.hostId===h&&r.body.capacity===1));ok(pub.filter(r=>r.status===200).every(r=>r.headers['x-idempotent-replay']==='true'));
+  eq(await prisma.experiencePublishReceipt.count({where:{hostId:h,requestId:body.requestId}}),1);eq(await prisma.experience.count({where:{hostId:h,title:body.title}}),1);
+  eq(pub[0]!.body.requestId,undefined);eq(pub[0]!.body.payloadHash,undefined);
+  eq((await post(h,'/experiences',{...body,title:'Different title'})).body.error,'plan_publish_conflict');
+  eq((await post(h,'/experiences',{...body,logistics:'Different instructions'})).status,409);
+  const other=await post(h2,'/experiences',body);eq(other.status,201);ok(other.body.id!==published);eq(other.body.hostId,h2);
+  const browse=await api.get('/experiences').set(auth(g));const publicPlan=browse.body.experiences.find((p:{id:string})=>p.id===published);ok(publicPlan);eq(publicPlan.venue,null);eq(publicPlan.logistics,null);eq(publicPlan.requestId,undefined);
+  // One seat is a guest seat; simultaneous approvals cannot seat two.
+  const one1=await guest(published,g2,'PENDING'),one2=await guest(published,g3,'PENDING');
+  const oneCap=await Promise.all([approve(h,published,one1.id),approve(h,published,one2.id)]);eq(oneCap.filter(r=>r.status===200).length,1);eq(oneCap.filter(r=>r.status===409).length,1);eq((await prisma.experience.findUnique({where:{id:published}}))?.status,'FULL');
+  const patch=await api.patch('/experiences/'+published).set(auth(h)).send({capacity:2,title:'Edited synthetic plan'});eq(patch.status,200);eq(patch.body.status,'OPEN');
+  const smaller=await api.patch('/experiences/'+published).set(auth(h)).send({capacity:1});eq(smaller.status,200);eq(smaller.body.status,'FULL');
+  const replay=await post(h,'/experiences',body);eq(replay.status,200);eq(replay.body.title,'Edited synthetic plan');eq(replay.body.id,published);
+  await post(h,'/experiences/'+published+'/cancel');const cancelled=await post(h,'/experiences',body);eq(cancelled.status,200);eq(cancelled.body.status,'CANCELLED');
+  await prisma.experience.delete({where:{id:published}});const removed=await post(h,'/experiences',body);eq(removed.status,409);eq(removed.body.error,'plan_publish_unavailable');
+  const {requestId:_,...legacyBody}=body;const oldClient=await post(h,'/experiences',{...legacyBody,capacity:4});eq(oldClient.status,201);eq(oldClient.body.capacity,4);
+  eq((await post(h,'/experiences',{...body,requestId:'invalid key'})).status,400);
+  eq((await post(h,'/experiences',{...body,requestId:'publish-fixture-2',capacity:0})).status,400);
+  await prisma.refreshToken.updateMany({where:{userId:h,familyId:'fixture-family-'+h},data:{revokedAt:new Date()}});
+  eq((await post(h,'/experiences',body)).status,401);
   // The current session revocation gate still applies to every plan mutation.
   await prisma.refreshToken.updateMany({where:{userId:a,familyId:'fixture-family-'+a},data:{revokedAt:new Date()}});
   eq((await seen(a,b,p.id)).status,401);
