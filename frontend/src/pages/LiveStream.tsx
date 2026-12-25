@@ -5,11 +5,6 @@ import {
   Room,
   RoomEvent,
   Track,
-  type RemoteParticipant,
-  type LocalParticipant,
-  type RemoteTrackPublication,
-  type LocalTrackPublication,
-  type DisconnectReason,
 } from 'livekit-client';
 import { endStream, getLiveStream, getStreamChat, reportStream } from '../api/live';
 import type { LiveChatMessage, LiveStream as LiveStreamMeta } from '../api/live';
@@ -53,16 +48,20 @@ export default function LiveStreamPage() {
   const [reportDetails, setReportDetails] = useState('');
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportDone, setReportDone] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const [connectInitiated, setConnectInitiated] = useState(false);
 
   // LiveKit + WebRTC refs
   const roomRef = useRef<Room | null>(null);
   const remoteVideoElRef = useRef<HTMLVideoElement>(null);
   const localVideoElRef = useRef<HTMLVideoElement>(null);
-  const localTrackRef = useRef<MediaStreamTrack | null>(null);
+  const previewRef = useRef<MediaStream | null>(null);
+  const mediaGeneration = useRef(0);
+  const joinGeneration = useRef(0);
+  const joiningRef = useRef(false);
+  const remoteAudioRef = useRef(new Set<HTMLMediaElement>());
   const heartIdRef = useRef(0);
   const chatScrollRef = useRef<HTMLDivElement>(null);
-  const streamMetaRef = useRef<LiveStreamMeta | null>(null);
 
   // Track viewer-join analytics (deduped per session via sessionStorage).
   useEffect(() => {
@@ -89,7 +88,6 @@ export default function LiveStreamPage() {
         ]);
         if (cancelled) return;
         setStream(found);
-        streamMetaRef.current = found;
         setLivekitReady(Boolean(lk));
         setViewerCount(found.viewerCount);
         setHeartCount(found.heartCount ?? 0);
@@ -118,7 +116,7 @@ export default function LiveStreamPage() {
   useEffect(() => {
     if (!isBroadcaster || connectionState !== 'preview') return;
     void startCamera();
-    return () => stopLocalMedia();
+    return () => stopPreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isBroadcaster, connectionState]);
 
@@ -140,21 +138,31 @@ export default function LiveStreamPage() {
       spawnHeart();
     };
     const onViewerCount = (payload: { viewerCount: number }) => setViewerCount(payload.viewerCount);
-    const onEnded = () => setConnectionState('ended');
+    const onEnded = () => { leaveRoom(); setConnectionState('ended'); };
     socket.on('live:chat', onChat);
     socket.on('live:heart', onHeart);
     socket.on('live:viewer-count', onViewerCount);
     socket.on('live:ended', onEnded);
     getStreamChat(streamId)
-      .then((res) => setMessages(res.messages))
+      .then((res) => setMessages((current) => [...res.messages, ...current.filter((msg) => !res.messages.some((old) => old.id === msg.id))].slice(-100)))
       .catch(() => null);
     return () => {
+      socket.emit('live:leave', { streamId });
       socket.off('live:chat', onChat);
       socket.off('live:heart', onHeart);
       socket.off('live:viewer-count', onViewerCount);
       socket.off('live:ended', onEnded);
     };
   }, [streamId, user?.id]);
+
+  // Socket.io may reconnect independently of the video room.
+  useEffect(() => {
+    if (!streamId || connectionState !== 'live') return;
+    const socket = getRealtimeSocket();
+    const rejoin = () => socket.emit(isBroadcaster ? 'live:broadcast' : 'live:join', { streamId });
+    socket.on('connect', rejoin);
+    return () => { socket.off('connect', rejoin); };
+  }, [streamId, isBroadcaster, connectionState]);
 
   // Auto-scroll chat on new messages
   useEffect(() => {
@@ -164,43 +172,38 @@ export default function LiveStreamPage() {
   }, [messages]);
 
   async function startCamera(facing: 'user' | 'environment' = 'user') {
+    const generation = ++mediaGeneration.current;
+    previewRef.current?.getTracks().forEach((track) => track.stop());
+    previewRef.current = null;
+    setCameraReady(false);
     try {
       const media = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: facing },
         audio: true,
       });
-      localTrackRef.current = media.getVideoTracks()[0] ?? null;
+      if (generation !== mediaGeneration.current) {
+        media.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      previewRef.current = media;
       if (localVideoElRef.current) {
         localVideoElRef.current.srcObject = media;
-        // Critical for iOS Safari: the local preview needs explicit muted
-        // + inline to autoplay on the broadcaster's own preview.
         localVideoElRef.current.muted = true;
-        localVideoElRef.current.setAttribute('playsinline', 'true');
-        localVideoElRef.current.setAttribute('autoplay', 'true');
       }
       setCameraReady(true);
       setFacingMode(facing);
-      return media;
     } catch {
+      if (generation !== mediaGeneration.current) return;
       setError('Camera/mic permission denied. Please allow access and try again.');
       setConnectionState('error');
-      return null;
     }
   }
 
-  function stopLocalMedia() {
-    const room = roomRef.current;
-    if (room) {
-      room.localParticipant.trackPublications.forEach((pub) => {
-        try {
-          pub.track?.stop?.();
-          if (pub.track) void room.localParticipant.unpublishTrack(pub.track);
-        } catch {
-          /* ignore */
-        }
-      });
-    }
-    localTrackRef.current = null;
+  function stopPreview() {
+    mediaGeneration.current++;
+    previewRef.current?.getTracks().forEach((track) => track.stop());
+    previewRef.current = null;
+    if (localVideoElRef.current && !roomRef.current) localVideoElRef.current.srcObject = null;
   }
 
   function toggleMic() {
@@ -227,141 +230,119 @@ export default function LiveStreamPage() {
 
   async function flipCamera() {
     if (!cameraReady) return;
-    const next: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
+    const next = facingMode === 'user' ? 'environment' : 'user';
     try {
-      const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: next },
-        audio: false,
-      });
-      const newTrack = newStream.getVideoTracks()[0];
-      if (!newTrack) return;
-      const room = roomRef.current;
-      if (room) {
-        await room.switchActiveDevice('videoinput', newTrack.getSettings().deviceId ?? '');
+      const camera = roomRef.current?.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack;
+      if (camera) {
+        await camera.restartTrack({ facingMode: next });
+        setFacingMode(next);
+      } else if (connectionState === 'preview') {
+        await startCamera(next);
       }
-      localTrackRef.current = newTrack;
-      setFacingMode(next);
-    } catch (e) {
-      console.error('flipCamera failed', e);
+    } catch {
       setError('Could not switch camera. Try again.');
     }
   }
 
-  /**
-   * Join the LiveKit room (or fall back to legacy mesh if LiveKit is not
-   * configured). On the viewer side this must be called from a user
-   * gesture handler so iOS Safari allows the autoplaying remote video.
-   */
   async function joinLiveRoom() {
-    if (!streamId || !user) return;
+    if (!streamId || !user || joiningRef.current) return;
+    if (!livekitReady) {
+      setError('Live streaming is currently unavailable. Try again later.');
+      setConnectionState('error');
+      return;
+    }
+    joiningRef.current = true;
+    const generation = ++joinGeneration.current;
+    stopPreview();
     setConnectInitiated(true);
     setConnectionState('connecting');
     setError(null);
-    if (livekitReady) {
-      try {
-        const { token, url } = await requestLiveToken(streamId, isBroadcaster);
-        await connectLiveKit(url, token);
-      } catch (e) {
-        setError((e as Error).message);
-        setConnectionState('error');
-      }
-    } else {
-      // LiveKit not yet configured — fall back to mesh signalling.
-      // (Only useful for the legacy dev path; production should always
-      // have LiveKit env vars set.)
-      setError('Live streaming is being upgraded. Try again in a minute.');
+    try {
+      const { token, url } = await requestLiveToken(streamId, isBroadcaster);
+      if (generation !== joinGeneration.current) return;
+      await connectLiveKit(url, token, generation);
+    } catch {
+      if (generation !== joinGeneration.current) return;
+      leaveRoom();
+      setError('Could not connect to the live stream. Please try again.');
       setConnectionState('error');
+    } finally {
+      if (generation === joinGeneration.current) joiningRef.current = false;
     }
   }
 
-  async function connectLiveKit(url: string, token: string) {
+  async function connectLiveKit(url: string, token: string, generation: number) {
     const room = new Room({
       adaptiveStream: true,
       dynacast: true,
-      // Force the renderer to autoplay inline on iOS Safari.
       publishDefaults: { simulcast: true },
     });
     roomRef.current = room;
-
-    room.on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
-      if (!isBroadcaster) return;
-      const meta = streamMetaRef.current;
-      if (!meta) return;
-      const count = (room.remoteParticipants.size + 1);
-      getRealtimeSocket()?.emit('live:viewer-joined', {
-        streamId: meta.id,
-        viewerCount: count,
-      });
-      setViewerCount(count);
-    });
-
-    room.on(RoomEvent.ParticipantDisconnected, () => {
-      if (!isBroadcaster) return;
-      const meta = streamMetaRef.current;
-      if (!meta) return;
-      const count = Math.max(0, room.remoteParticipants.size + 1);
-      getRealtimeSocket()?.emit('live:viewer-left', {
-        streamId: meta.id,
-        viewerCount: count,
-      });
-      setViewerCount(count);
-    });
-
-    room.on(RoomEvent.TrackSubscribed, (track, _pub: RemoteTrackPublication, _participant: RemoteParticipant) => {
-      if (track.kind !== Track.Kind.Video) return;
+    const active = () => roomRef.current === room && generation === joinGeneration.current;
+    room.on(RoomEvent.TrackSubscribed, (track) => {
+      if (!active() || isBroadcaster) return;
+      if (track.kind === Track.Kind.Audio) {
+        const el = track.attach();
+        remoteAudioRef.current.add(el);
+        el.autoplay = true;
+        el.play().catch(() => setAudioBlocked(true));
+        return;
+      }
       const el = remoteVideoElRef.current;
-      if (!el) return;
+      if (track.kind !== Track.Kind.Video || !el) return;
       track.attach(el);
-      // iOS Safari / Android autoplay guards: the subscribed video must
-      // be muted inline. We handle audio separately.
-      el.setAttribute('playsinline', 'true');
       el.muted = true;
       el.play().catch(() => undefined);
     });
-
     room.on(RoomEvent.TrackUnsubscribed, (track) => {
-      if (track.kind !== Track.Kind.Video) return;
-      const el = remoteVideoElRef.current;
-      if (!el) return;
-      track.detach(el);
-    });
-
-    room.on(RoomEvent.Disconnected, (_reason: DisconnectReason | undefined) => {
-      setConnectionState('ended');
-    });
-
-    await room.connect(url, token);
-    if (isBroadcaster) {
-      // Publish camera + mic. We enable both at the SDK level so the
-      // publish call uses whatever tracks the user has already granted
-      // permissions for. The local preview is wired to the localVideoEl.
-      try {
-        await room.localParticipant.setMicrophoneEnabled(true);
-        await room.localParticipant.setCameraEnabled(true);
-      } catch (error) {
-        console.error('publish failed', error);
+      for (const el of track.detach()) {
+        if (remoteAudioRef.current.delete(el)) el.remove();
       }
+    });
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (active()) setAudioBlocked(!room.canPlaybackAudio);
+    });
+    room.on(RoomEvent.Disconnected, () => {
+      if (!active()) return;
+      leaveRoom();
+      setError('Live connection disconnected. Try reconnecting.');
+      setConnectionState('error');
+    });
+    await room.connect(url, token);
+    if (!active()) { await room.disconnect(); return; }
+    if (isBroadcaster) {
+      await room.localParticipant.setMicrophoneEnabled(micEnabled);
+      if (!active()) { await room.disconnect(); return; }
+      const publication = await room.localParticipant.setCameraEnabled(cameraEnabled, { facingMode });
+      if (!active()) { await room.disconnect(); return; }
+      if (cameraEnabled && !publication?.videoTrack) throw new Error('Camera publication failed');
+      if (micEnabled && !room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack) {
+        throw new Error('Microphone publication failed');
+      }
+      if (publication?.videoTrack && localVideoElRef.current) publication.videoTrack.attach(localVideoElRef.current);
     }
     setConnectionState('live');
-    if (!isBroadcaster) {
-      const meta = streamMetaRef.current;
-      if (meta) {
-        const remoteCount = room.remoteParticipants.size;
-        // The broadcaster is the first participant; viewers = total - 1.
-        const viewerCount = Math.max(0, remoteCount);
-        setViewerCount(viewerCount);
-        getRealtimeSocket()?.emit('live:join', { streamId: meta.id });
-      }
-    }
+    setCameraReady(true);
+    if (!isBroadcaster) setAudioBlocked(!room.canPlaybackAudio);
+    getRealtimeSocket()?.emit(isBroadcaster ? 'live:broadcast' : 'live:join', { streamId });
   }
 
   function leaveRoom() {
+    joinGeneration.current++;
+    joiningRef.current = false;
     const room = roomRef.current;
+    roomRef.current = null;
     if (room) {
+      room.localParticipant.trackPublications.forEach((pub) => pub.track?.stop());
       void room.disconnect();
-      roomRef.current = null;
     }
-    stopLocalMedia();
+    stopPreview();
+    for (const el of remoteAudioRef.current) {
+      el.pause();
+      el.srcObject = null;
+      el.remove();
+    }
+    remoteAudioRef.current.clear();
   }
 
   async function handleSubmitReport() {
@@ -370,6 +351,7 @@ export default function LiveStreamPage() {
     try {
       await reportStream(streamId, reportReason, reportDetails || undefined);
       setReportDone(true);
+      setReportSubmitting(false);
       window.setTimeout(() => {
         setShowReport(false);
         setReportDone(false);
@@ -386,11 +368,13 @@ export default function LiveStreamPage() {
     try {
       await endStream(streamId);
     } catch (e) {
-      console.error('end stream failed', e);
-    } finally {
+      setError('Could not confirm the stream ended. Please retry.');
       leaveRoom();
-      navigate('/home');
+      setConnectionState('error');
+      return;
     }
+    leaveRoom();
+    navigate('/home');
   }
 
   function sendChat() {
@@ -429,16 +413,16 @@ export default function LiveStreamPage() {
       leaveRoom();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [streamId]);
 
-  const showTapToWatch = !isBroadcaster && connectionState === 'connecting' && !connectInitiated;
+  const showTapToWatch = !isBroadcaster && ((connectionState === 'connecting' && !connectInitiated) || connectionState === 'error');
 
   return (
     <div className="simp-dark relative flex h-screen min-h-screen flex-col overflow-hidden bg-black text-white">
       <header className="absolute inset-x-0 top-0 z-30 flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent px-4 pt-safe pb-8">
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={() => isBroadcaster ? void handleEndStream() : navigate(-1)}
           aria-label="Back"
           className="flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-white/85 backdrop-blur-md"
         >
@@ -448,7 +432,7 @@ export default function LiveStreamPage() {
         </button>
         <div className="flex items-center gap-2 rounded-full bg-red-500/85 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] backdrop-blur">
           <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-          Live
+          {connectionState === 'live' ? 'Live' : connectionState === 'preview' ? 'Preview' : 'Stream'}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -548,6 +532,12 @@ export default function LiveStreamPage() {
             </div>
           )}
 
+          {audioBlocked && connectionState === 'live' && !isBroadcaster && (
+            <button type="button" className="absolute bottom-16 left-4 z-20 rounded-full bg-black/80 px-4 py-2" onClick={() => {
+              void roomRef.current?.startAudio().then(() => setAudioBlocked(false)).catch(() => setAudioBlocked(true));
+            }}>Tap to hear audio</button>
+          )}
+
           {/* Floating hearts */}
           <AnimatePresence>
             {hearts.map((heart) => (
@@ -586,6 +576,7 @@ export default function LiveStreamPage() {
               <button
                 type="button"
                 onClick={toggleMic}
+                disabled={connectionState !== 'live'}
                 aria-label={micEnabled ? 'Mute mic' : 'Unmute mic'}
                 className={`flex h-11 w-11 items-center justify-center rounded-full border ${
                   micEnabled
@@ -607,6 +598,7 @@ export default function LiveStreamPage() {
               <button
                 type="button"
                 onClick={toggleCamera}
+                disabled={connectionState !== 'live'}
                 aria-label={cameraEnabled ? 'Stop camera' : 'Start camera'}
                 className={`flex h-11 w-11 items-center justify-center rounded-full border ${
                   cameraEnabled
@@ -640,7 +632,7 @@ export default function LiveStreamPage() {
                 <button
                   type="button"
                   onClick={joinLiveRoom}
-                  disabled={!cameraReady || livekitReady === false}
+                  disabled={(!cameraReady && connectionState !== 'error') || connectionState === 'connecting' || livekitReady === false}
                   className="rounded-full bg-gold-400 px-5 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-ink-950 disabled:opacity-40"
                 >
                   Go Live
