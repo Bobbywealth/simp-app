@@ -73,16 +73,16 @@ export default function App() {
         const device = await getDeviceContext();
         await ensurePushTokenRegistered({
           onToken: async (token) => {
-            if (cancelled) return;
+            if (cancelled || useAuth.getState().user?.id !== user.id) throw new Error('Account changed.');
             try {
-              await registerPushToken({ token, ...device });
-            } catch {
-              // Network errors / race conditions on cold launch are
-              // acceptable — the next launch will retry.
+              await registerPushToken({ token, expectedUserId: user.id, ...device });
+            } catch (error) {
+              // The next launch retries transient failures; preserve conflict code for safe rotation.
+              throw error;
             }
           },
           onRoute: (route) => {
-            if (cancelled) return;
+            if (cancelled || useAuth.getState().user?.id !== user.id) return;
             try {
               navigate(route);
             } catch {
