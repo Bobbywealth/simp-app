@@ -161,20 +161,6 @@ export default function ProfileEdit() {
     void load();
   }, []);
 
-  useEffect(() => {
-    if (!draft) return;
-    const handler = window.setTimeout(() => {
-      try {
-        localStorage.setItem('simp.profile.draft', JSON.stringify({
-          ...draft,
-          photos: draft.photos.map((p) => ({ id: p.id, photoId: p.photoId, url: p.url, position: p.position })),
-        }));
-      } catch {
-        // localStorage may be unavailable (private mode); ignore.
-      }
-    }, 400);
-    return () => window.clearTimeout(handler);
-  }, [draft]);
 
   async function load() {
     try {
