@@ -49,6 +49,9 @@ async function main() {
     // The provider authority and CAS promotion are independently mocked.
     assert.equal((await post('/live/streams',host,{title:'Duplicate reservation'})).status,409);
     assert.equal(await prisma.liveStream.count({where:{broadcasterId:host.id,status:'PENDING'}}),1);
+    await prisma.liveStream.update({where:{id},data:{startedAt:new Date(Date.now()-11*60*1000)}});
+    assert.equal((await get('/live/streams/'+id,host)).status,404);
+    assert.equal((await post('/live/token',host,{streamId:id,isBroadcaster:true})).status,404);
     console.log('Synthetic HTTP pending creation, hidden list/details/token, scoped host token, foreign publish denial and duplicate prevention passed');
   } finally { await prisma.$disconnect(); }
 }
