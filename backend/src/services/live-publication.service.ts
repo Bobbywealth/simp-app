@@ -54,7 +54,7 @@ export function cleanupEndedBroadcast(streamId: string): Promise<boolean> {
   const operation = (async () => {
     if (!livekitPublicConfig()) return false;
     const pending = await prisma.liveStream.findFirst({
-      where: { id: streamId, status: 'ENDED', providerCleanupPending: true }, select: { id: true, updatedAt: true },
+      where: { id: streamId, status: 'ENDED', providerCleanupPending: true }, select: { id: true, providerCleanupRevision: true },
     });
     if (!pending) return true;
     try {
@@ -63,7 +63,7 @@ export function cleanupEndedBroadcast(streamId: string): Promise<boolean> {
       const cleared = await prisma.liveStream.updateMany({
         // A late-starting recording or other concurrent cleanup marker update
         // must not be erased by this older provider observation.
-        where: { id: streamId, status: 'ENDED', providerCleanupPending: true, updatedAt: pending.updatedAt },
+        where: { id: streamId, status: 'ENDED', providerCleanupPending: true, providerCleanupRevision: pending.providerCleanupRevision },
         data: { providerCleanupPending: false },
       });
       return Boolean(cleared.count);
@@ -82,7 +82,7 @@ export function cleanupEndedBroadcast(streamId: string): Promise<boolean> {
 export async function closeBroadcast(streamId: string, reason: string, expected: Prisma.LiveStreamWhereInput = {}): Promise<boolean> {
   const closed = await prisma.liveStream.updateMany({
     where: { id: streamId, status: { in: ['PENDING', 'LIVE'] }, AND: [expected] },
-    data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0, providerCleanupPending: true },
+    data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0, providerCleanupPending: true, providerCleanupRevision: { increment: 1 } },
   });
   if (closed.count) getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', { streamId, reason });
   return Boolean(closed.count);
