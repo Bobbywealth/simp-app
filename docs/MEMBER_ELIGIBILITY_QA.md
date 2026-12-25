@@ -24,6 +24,7 @@ node --import tsx scripts/member-eligibility-fixture.ts
 This refuses non-loopback DBs, populated user tables, enabled provider
 delivery or a real LiveKit URL. It uses fake accounts and tests HTTP routes.
 No actual provider is contacted; a LiveKit JWT is signed locally only.
+With frontend dependencies installed, run `node --import tsx scripts/member-eligibility-socket-fixture.ts` immediately after the HTTP fixture in the same disposable database. It checks real Socket.IO handshake rejection, demo-room separation, viewer join/leave and revocation before a message can be saved.
 
 ## Demo/reviewer setup
 The ordinary Prisma seed is now local-only and limited to reserved
