@@ -5,9 +5,8 @@ import { allowedOrigins } from '../config/env.js';
 import { authorizeConversation, markMessagesDelivered, markMessagesRead, sendMessage } from '../services/messaging.service.js';
 import { logger } from '../utils/logger.js';
 import { verifyAccessToken } from '../utils/jwt.js';
-import { deleteRoom, stopRecording } from '../services/livekit.service.js';
 import { setRealtimeServer } from './realtime.js';
-import { startPendingBroadcastReconciliation } from '../services/live-publication.service.js';
+import { startPendingBroadcastReconciliation, closeBroadcast, cleanupEndedBroadcast } from '../services/live-publication.service.js';
 import { assertMemberEligibility, counterpartEligible, currentLegalContext, eligibleMemberIds, requireEligiblePair } from '../services/member-eligibility.service.js';
 
 const STREAM_MAX_DURATION_MS = 4 * 60 * 60 * 1_000;
@@ -299,11 +298,8 @@ export function attachLiveSocket(httpServer: HttpServer) {
       });
       if (!stream) { socket.emit('live:error', { error: 'not_broadcaster' }); return; }
       if (Date.now() - stream.startedAt.getTime() > STREAM_MAX_DURATION_MS) {
-        await prisma.liveStream.update({
-          where: { id: streamId },
-          data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
-        });
-        socket.emit('live:ended', { streamId, reason: 'duration_cap' });
+        await endStream(streamId, 'duration_cap');
+        socket.emit('live:error', { error: 'stream_ended' });
         return;
       }
       const timer = broadcasterEndTimers.get(streamId);
@@ -520,25 +516,14 @@ export function attachLiveSocket(httpServer: HttpServer) {
 }
 
 async function endStream(streamId: string, reason: string) {
-  const stream = await prisma.liveStream.findUnique({ where: { id: streamId }, select: { recordingEgressId: true } });
-  await prisma.liveStream.updateMany({
-    where: { id: streamId, status: 'LIVE' },
-    data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
-  });
-  io?.to(`stream:${streamId}`).emit('live:ended', { streamId, reason });
+  await closeBroadcast(streamId, reason);
+  void cleanupEndedBroadcast(streamId);
   broadcasters.delete(streamId);
   viewers.delete(streamId);
   const timer = broadcasterEndTimers.get(streamId);
   if (timer) clearTimeout(timer);
   broadcasterEndTimers.delete(streamId);
-  // Recording + room cleanup is async, non-blocking. Recording failures
-  // are logged but never affect the user-facing 'ended' event.
-  if (stream?.recordingEgressId) {
-    void stopRecording(streamId, stream.recordingEgressId).catch(() => undefined);
-  } else {
-    void stopRecording(streamId).catch(() => undefined);
-  }
-  void deleteRoom(streamId).catch(() => undefined);
+
 }
 
 export function getIO() {
