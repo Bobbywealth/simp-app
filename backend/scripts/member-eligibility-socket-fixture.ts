@@ -29,7 +29,7 @@ async function main(){
   const address=server.address();assert.ok(address&&typeof address!=='string');
   const url='http://127.0.0.1:'+address.port;
   const clients:any[]=[];let checks=0;
-  const client=(id:string)=>{const s=connect(url,{auth:{token:signAccessToken(id)},transports:['websocket'],reconnection:false,autoConnect:false});clients.push(s);return s};
+  const client=(id:string,familyId='fixture-family-'+id)=>{const s=connect(url,{auth:{token:signAccessToken(id,familyId)},transports:['websocket'],reconnection:false,autoConnect:false});clients.push(s);return s};
   try{
     for(const [id,code] of [['unverified','email_verification_required'],['no-age','legal_compliance_required'],['pending-photo','photo_review_pending'],['minor','adult_profile_required']]){
       const s=client(id);const rejected=event(s,'connect_error');s.connect();const err=await rejected;assert.equal(err.message,code);checks++;
@@ -43,9 +43,22 @@ async function main(){
     s.emit('live:leave',{streamId:live.id});for(let i=0;i<30;i++){if((await prisma.liveStream.findUniqueOrThrow({where:{id:live.id}})).viewerCount===0)break;await wait(50)}
     assert.equal((await prisma.liveStream.findUniqueOrThrow({where:{id:live.id}})).viewerCount,0);checks++;
     s.emit('live:leave',{streamId:live.id});await wait(100);assert.equal((await prisma.liveStream.findUniqueOrThrow({where:{id:live.id}})).viewerCount,0);checks++;
+    // A family-specific revoke disconnects only that session; the other
+    // authenticated family on the same account remains connected.
+    await prisma.refreshToken.create({data:{userId:'eligible-b',familyId:'fixture-other-b',tokenHash:'fixture-other-token-b',expiresAt:new Date(Date.now()+3600000)}});
+    const hostA=client('eligible-b'), hostB=client('eligible-b','fixture-other-b');
+    const hostAConnected=event(hostA,'connect'),hostBConnected=event(hostB,'connect');hostA.connect();hostB.connect();await Promise.all([hostAConnected,hostBConnected]);
+    const hostADisconnected=event(hostA,'disconnect');
+    const response=await fetch(url+'/auth/sessions/fixture-family-eligible-b',{method:'DELETE',headers:{Authorization:'Bearer '+signAccessToken('eligible-b','fixture-other-b')}});
+    assert.equal(response.status,200);checks++;await hostADisconnected;assert.equal(hostB.connected,true);checks++;
+    const hostBDisconnected=event(hostB,'disconnect');
+    assert.equal((await fetch(url+'/auth/logout-all',{method:'POST',headers:{Authorization:'Bearer '+signAccessToken('eligible-b','fixture-other-b')}})).status,200);checks++;await hostBDisconnected;
+    assert.equal(hostB.connected,false);checks++;
     const conversation=await prisma.conversation.findFirstOrThrow({where:{match:{userAId:'eligible-a',userBId:'eligible-b'}}});
     const before=await prisma.message.count();
-    await prisma.user.update({where:{id:'eligible-a'},data:{emailVerified:false}});
+    // Simulate the durable family being revoked by another API replica; the
+    // next member event must recheck without relying on local disconnect.
+    await prisma.refreshToken.updateMany({where:{userId:'eligible-a',familyId:'fixture-family-eligible-a'},data:{revokedAt:new Date(),reuseDetectedAt:new Date()}});
     const disconnected=event(s,'disconnect');s.emit('message:send',{conversationId:conversation.id,body:'Must not save',clientId:'fixture-revoked-01'});await disconnected;
     assert.equal(await prisma.message.count(),before);checks++;
     console.log(JSON.stringify({fixture:'member-eligibility-socket',checks,passed:true}));

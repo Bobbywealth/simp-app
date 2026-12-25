@@ -1,3 +1,4 @@
+import { announceBroadcastClosure, cleanupEndedBroadcast, closeUserBroadcastsLocked } from '../services/live-publication.service.js';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
@@ -5,6 +6,8 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { lockSessionUser } from '../services/session-revocation.service.js';
+import { activeFamilyWhere, disconnectUserSessions } from '../services/session-access.service.js';
 import { enqueueAssetDeletion } from '../services/asset-cleanup.service.js';
 import { deleteStoredPhoto } from '../services/photo.service.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
@@ -219,12 +222,6 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
 
     const photos = await prisma.photo.findMany({ where: { userId } });
     const fingerprint = userFingerprint(userId);
-    const liveStreamIds = (
-      await prisma.liveStream.findMany({
-        where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
-        select: { id: true },
-      })
-    ).map((stream) => stream.id);
 
     // Guests to notify: fetch before the transaction cancels everything.
     const hostedExperiences = await prisma.experience.findMany({
@@ -239,7 +236,11 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
       },
     });
 
-    await prisma.$transaction(async (tx) => {
+    const liveStreamIds = await prisma.$transaction(async (tx) => {
+      await lockSessionUser(tx,userId);
+      const current=await tx.user.findUnique({where:{id:userId},select:{passwordHash:true,status:true}});
+      if(!current||current.status!=='ACTIVE'||current.passwordHash!==user.passwordHash||!req.sessionFamilyId||!await tx.refreshToken.findFirst({where:activeFamilyWhere(userId,req.sessionFamilyId),select:{id:true}}))throw new AppError('session_revoked',401,'Sign in again to confirm deletion.');
+      const closedStreams = await closeUserBroadcastsLocked(tx, userId);
       await Promise.all([
         tx.report.updateMany({
           where: { reporterId: userId },
@@ -252,10 +253,6 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
         tx.moderationAction.updateMany({
           where: { targetUserId: userId },
           data: { targetFingerprint: fingerprint, targetUserId: null },
-        }),
-        tx.liveStream.updateMany({
-          where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
-          data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
         }),
         tx.message.updateMany({
           where: { senderId: userId },
@@ -326,15 +323,15 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
           },
         }),
       ]);
+      return closedStreams;
     });
 
     for (const streamId of liveStreamIds) {
-      getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', {
-        streamId,
-        reason: 'account_deleted',
-      });
+      announceBroadcastClosure(streamId, 'account_deleted');
+      void cleanupEndedBroadcast(streamId);
     }
     getRealtimeServer()?.to(`user:${userId}`).emit('account:deleted');
+    disconnectUserSessions(userId);
 
     // Notify guests of cancelled hosted experiences (push + realtime).
     for (const exp of hostedExperiences) {

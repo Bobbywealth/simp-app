@@ -3,6 +3,7 @@ import { prisma } from '../config/db.js';
 import { AppError } from '../utils/errors.js';
 import { discoveryAudience, sameDemoAudience } from '../utils/demo-accounts.js';
 import { publicPhotoWhere } from './photo-visibility.js';
+import { activeFamilyWhere } from './session-access.service.js';
 
 type Db = Prisma.TransactionClient;
 type LegalDoc = { id: string; version: string; type: string };
@@ -34,9 +35,10 @@ export function isAdultBirthDate(birthDate: Date | null | undefined, now = new D
   return birthDate instanceof Date && Number.isFinite(birthDate.getTime()) && birthDate >= oldest && birthDate <= adultBirthDateCutoff(now);
 }
 
-function eligibilitySelect(legal: LegalContext) {
+function eligibilitySelect(legal: LegalContext, sessionFamilyId?: string, userId?: string) {
   return {
     id: true, email: true, emailVerified: true, status: true, deletedAt: true, ageConfirmedAt: true,
+    refreshTokens: sessionFamilyId && userId ? {where:activeFamilyWhere(userId,sessionFamilyId),select:{id:true},take:1} : false,
     profile: { select: { displayName: true, bio: true, city: true, birthDate: true, profileCompletedAt: true } },
     tosAcceptances: {
       where: { tosVersionId: { in: [legal.tos?.id, legal.privacy?.id].filter((id): id is string => Boolean(id)) } },
@@ -76,10 +78,11 @@ function eligible(row: MemberRow, legal: LegalContext) {
 }
 
 /** Shared, live actor gate. No cached auth role, badge or demo bypass. */
-export async function assertMemberEligibility(userId: string, db: Db = prisma, legal?: LegalContext): Promise<MemberContext> {
+export async function assertMemberEligibility(userId: string, db: Db = prisma, legal?: LegalContext, sessionFamilyId?: string): Promise<MemberContext> {
   const context = legal ?? await currentLegalContext(db);
-  const row = await db.user.findUnique({ where: { id: userId }, select: eligibilitySelect(context) });
+  const row = await db.user.findUnique({ where: { id: userId }, select: eligibilitySelect(context,sessionFamilyId,userId) });
   if (!row || row.status !== 'ACTIVE' || row.deletedAt) throw new AppError('account_unavailable', 403, 'This account is unavailable.');
+  if(sessionFamilyId!==undefined&&!row.refreshTokens?.length)throw new AppError('session_revoked',401,'Your session has been revoked.');
   if (!row.emailVerified) throw new AppError('email_verification_required', 403, 'Verify your email to use this feature.');
   if (!row.profile) throw new AppError('profile_required', 409, 'Create your profile first.');
   if (!isAdultBirthDate(row.profile.birthDate, context.now)) throw new AppError('adult_profile_required', 403, 'SIMP is for adults 18 and older. Review your date of birth.');

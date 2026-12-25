@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
-import { eligibleMemberWhere, eligibleMemberIds, counterpartEligible, type MemberContext } from '../services/member-eligibility.service.js';
+import { assertMemberEligibility, eligibleMemberWhere, eligibleMemberIds, counterpartEligible, type MemberContext } from '../services/member-eligibility.service.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 import { AppError } from '../utils/errors.js';
 import { getProfileCompletion } from '../services/profile-completion.service.js';
@@ -15,6 +15,7 @@ import {
   issueLiveToken,
   livekitPublicConfig,
 } from '../services/livekit.service.js';
+import { lockSessionUser } from '../services/session-revocation.service.js';
 import { activatePendingBroadcast, cleanupEndedBroadcast, closeBroadcast, PENDING_LIFETIME_MS } from '../services/live-publication.service.js';
 
 export const liveRouter = Router();
@@ -176,6 +177,8 @@ liveRouter.post(
         }
       }
       const stream = await prisma.$transaction(async (tx) => {
+        await lockSessionUser(tx, userId);
+        await assertMemberEligibility(userId, tx, undefined, req.sessionFamilyId);
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
         const existing = await tx.liveStream.findFirst({
           where: { broadcasterId: userId, OR: [{ status: { in: ['PENDING', 'LIVE'] } }, { status: 'ENDED', providerCleanupPending: true }] },

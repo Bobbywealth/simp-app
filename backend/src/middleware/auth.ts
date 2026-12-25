@@ -2,6 +2,8 @@ import type { AccountStatus, UserRole } from '@prisma/client';
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../config/db.js';
 import { verifyAccessToken } from '../utils/jwt.js';
+import { requireActiveAccessSession } from '../services/session-access.service.js';
+import { AppError } from '../utils/errors.js';
 
 export interface AuthedRequest extends Request {
   userId?: string;
@@ -10,28 +12,8 @@ export interface AuthedRequest extends Request {
   sessionFamilyId?: string;
 }
 
-type CachedUser = {
-  id: string;
-  role: UserRole;
-  status: AccountStatus;
-  suspendedUntil: Date | null;
-  cachedAt: number;
-};
-
-const userCache = new Map<string, CachedUser>();
-const CACHE_TTL_MS = 30_000;
-
-export function invalidateUserAuthCache(userId: string) { userCache.delete(userId); }
-
-function getCachedUser(userId: string): CachedUser | null {
-  const entry = userCache.get(userId);
-  if (!entry) return null;
-  if (Date.now() - entry.cachedAt > CACHE_TTL_MS) {
-    userCache.delete(userId);
-    return null;
-  }
-  return entry;
-}
+// Compatibility for existing admin/demo callers; auth state is no longer cached.
+export function invalidateUserAuthCache(_userId: string) {}
 
 export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
@@ -45,72 +27,24 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
   }
 
   const token = header.slice('Bearer '.length).trim();
+  let claims;
   try {
-    const claims = verifyAccessToken(token);
-    if (claims.typ !== 'access') {
-      return res.status(401).json({
-        error: 'invalid_token_type',
-        message: 'Your session is invalid. Please sign in again.',
-        fieldErrors: {},
-        requestId: res.locals.requestId,
-      });
-    }
-
-    const cached = getCachedUser(claims.sub);
-    let user = cached
-      ? { id: cached.id, role: cached.role, status: cached.status, suspendedUntil: cached.suspendedUntil }
-      : null;
-
-    if (!user) {
-      user = await prisma.user.findUnique({
-        where: { id: claims.sub },
-        select: { id: true, role: true, status: true, suspendedUntil: true },
-      });
-      if (!user) {
-        return res.status(401).json({
-          error: 'invalid_token',
-          message: 'Your session is no longer valid.',
-          fieldErrors: {},
-          requestId: res.locals.requestId,
-        });
-      }
-      userCache.set(claims.sub, { ...user, cachedAt: Date.now() });
-    }
-
-    if (user.status === 'SUSPENDED' && user.suspendedUntil && user.suspendedUntil <= new Date()) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { status: 'ACTIVE', suspendedUntil: null, statusReason: null },
-      });
-      user.status = 'ACTIVE';
-      userCache.set(claims.sub, { ...user, cachedAt: Date.now() });
-    }
-
-    if (user.status !== 'ACTIVE') {
-      const code = user.status === 'BANNED' ? 'account_banned' : 'account_suspended';
-      return res.status(403).json({
-        error: code,
-        message:
-          user.status === 'BANNED'
-            ? 'This account has been banned.'
-            : 'This account is currently suspended.',
-        fieldErrors: {},
-        requestId: res.locals.requestId,
-      });
-    }
-
-    req.userId = user.id;
-    req.userRole = user.role;
-    req.accountStatus = user.status;
-    req.sessionFamilyId = claims.sid;
-    return next();
+    claims = verifyAccessToken(token);
+    if (claims.typ !== 'access') throw new Error('invalid token type');
   } catch {
-    return res.status(401).json({
-      error: 'invalid_token',
-      message: 'Your session expired. Please sign in again.',
-      fieldErrors: {},
-      requestId: res.locals.requestId,
-    });
+    return res.status(401).json({ error:'invalid_token',message:'Your session expired. Please sign in again.',fieldErrors:{},requestId:res.locals.requestId });
+  }
+  try {
+    const user = await requireActiveAccessSession(claims.sub, claims.sid);
+    req.userId=user.id;
+    req.userRole=user.role;
+    req.accountStatus=user.status;
+    req.sessionFamilyId=claims.sid;
+    return next();
+  } catch (error) {
+    if (error instanceof AppError) return res.status(error.status).json({ error:error.code,message:error.message,fieldErrors:{},requestId:res.locals.requestId });
+    // A transient database failure is not a revoked credential.
+    return next(error);
   }
 }
 

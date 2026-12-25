@@ -79,13 +79,30 @@ export function cleanupEndedBroadcast(streamId: string): Promise<boolean> {
 /** CAS the database state first, immediately removing a stream from listings
  * and denying new viewer access even while provider cleanup is unavailable.
  * Only the winning transition sends an ended event; cleanup is retriable. */
-export async function closeBroadcast(streamId: string, reason: string, expected: Prisma.LiveStreamWhereInput = {}): Promise<boolean> {
-  const closed = await prisma.liveStream.updateMany({
+export async function closeBroadcastRow(db: Prisma.TransactionClient, streamId: string, expected: Prisma.LiveStreamWhereInput = {}): Promise<boolean> {
+  const closed = await db.liveStream.updateMany({
     where: { id: streamId, status: { in: ['PENDING', 'LIVE'] }, AND: [expected] },
     data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0, providerCleanupPending: true, providerCleanupRevision: { increment: 1 } },
   });
-  if (closed.count) getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', { streamId, reason });
   return Boolean(closed.count);
+}
+
+/** Caller holds the broadcaster User lock, shared with opening a preview. */
+export async function closeUserBroadcastsLocked(tx: Prisma.TransactionClient, broadcasterId: string): Promise<string[]> {
+  const rows = await tx.liveStream.findMany({ where: { broadcasterId, status: { in: ['PENDING', 'LIVE'] } }, select: { id: true } });
+  const closed: string[] = [];
+  for (const row of rows) if (await closeBroadcastRow(tx, row.id, { broadcasterId })) closed.push(row.id);
+  return closed;
+}
+
+export function announceBroadcastClosure(streamId: string, reason: string) {
+  getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', { streamId, reason });
+}
+
+export async function closeBroadcast(streamId: string, reason: string, expected: Prisma.LiveStreamWhereInput = {}): Promise<boolean> {
+  const closed = await closeBroadcastRow(prisma, streamId, expected);
+  if (closed) announceBroadcastClosure(streamId, reason);
+  return closed;
 }
 
 /** Legacy clients publish tracks without calling the confirmation endpoint.

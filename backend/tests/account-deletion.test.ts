@@ -8,10 +8,11 @@ import { AppError } from '../src/utils/errors.js';
 const { prismaMock, txMock } = vi.hoisted(() => {
   const many = () => vi.fn().mockResolvedValue({ count: 0 });
   const txMock: any = {
-    report: { updateMany: many() }, moderationAction: { updateMany: many() }, liveStream: { updateMany: many() },
+    $queryRaw:vi.fn(),
+    report: { updateMany: many() }, moderationAction: { updateMany: many() }, liveStream: { updateMany: many(), findMany: vi.fn().mockResolvedValue([]) },
     message: { updateMany: many() }, liveChatMessage: { updateMany: many() }, swipe: { deleteMany: many() },
     experience: { updateMany: many() }, experienceRequest: { updateMany: many() }, match: { updateMany: many() },
-    notification: { deleteMany: many() }, refreshToken: { deleteMany: many() }, pushToken: { deleteMany: many() },
+    notification: { deleteMany: many() }, refreshToken: { deleteMany: many(), findFirst:vi.fn().mockResolvedValue({id:'active-session'}) }, pushToken: { deleteMany: many() },
     photo: { deleteMany: many() }, prompt: { deleteMany: many() }, userInterest: { deleteMany: many() },
     tosAcceptance: { deleteMany: many() }, dailyUsage: { deleteMany: many() }, analyticsEvent: { deleteMany: many() },
     emailEvent: { deleteMany: many() }, socialIdentity: { deleteMany: many() }, authActionToken: { deleteMany: many() },
@@ -21,7 +22,7 @@ const { prismaMock, txMock } = vi.hoisted(() => {
       update: vi.fn().mockRejectedValue(Object.assign(new Error('Record to update not found.'), { code: 'P2025' })),
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
-    user: { update: vi.fn().mockResolvedValue({}) },
+    user: { update: vi.fn().mockResolvedValue({}), findUnique:vi.fn() },
   };
   const prismaMock: any = {
     user: { findUnique: vi.fn() },
@@ -36,11 +37,12 @@ const { prismaMock, txMock } = vi.hoisted(() => {
 vi.mock('../src/config/env.js', () => ({ env: { IP_HASH_SECRET: 'x'.repeat(16), JWT_ACCESS_SECRET: 'y'.repeat(32) } }));
 vi.mock('../src/config/db.js', () => ({ prisma: prismaMock }));
 vi.mock('../src/middleware/auth.js', () => ({
-  requireAuth: (req: any, _res: any, next: any) => { req.userId = 'user-1'; next(); },
+  requireAuth: (req: any, _res: any, next: any) => { req.userId = 'user-1'; req.sessionFamilyId='family-one'; next(); },
 }));
 vi.mock('../src/services/asset-cleanup.service.js', () => ({ enqueueAssetDeletion: vi.fn() }));
 vi.mock('../src/services/photo.service.js', () => ({ deleteStoredPhoto: vi.fn().mockResolvedValue(true) }));
 vi.mock('../src/sockets/realtime.js', () => ({ getRealtimeServer: () => null }));
+vi.mock('../src/services/livekit.service.js', () => ({ livekitPublicConfig: () => null }));
 vi.mock('../src/services/notification.service.js', () => ({ notify: vi.fn().mockResolvedValue({}) }));
 
 const { accountRouter } = await import('../src/routes/account.routes.js');
@@ -62,8 +64,11 @@ beforeEach(async () => {
   vi.clearAllMocks();
   passwordHash ??= await bcrypt.hash(PASSWORD, 4);
   prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1', passwordHash, socialIdentities: [] });
+  txMock.user.findUnique.mockResolvedValue({passwordHash,status:'ACTIVE'});
+  txMock.refreshToken.findFirst.mockResolvedValue({id:'active-session'});
   prismaMock.photo.findMany.mockResolvedValue([]);
   prismaMock.liveStream.findMany.mockResolvedValue([]);
+  txMock.liveStream.findMany.mockResolvedValue([]);
   prismaMock.experience.findMany.mockResolvedValue([]);
   prismaMock.$transaction.mockImplementation(async (fn: any) => fn(txMock));
   txMock.profile.updateMany.mockResolvedValue({ count: 0 });
@@ -110,6 +115,7 @@ describe('DELETE /account/me', () => {
 
   it('lets an Apple-only account delete with just the confirmation', async () => {
     prismaMock.user.findUnique.mockResolvedValue({ id: 'user-1', passwordHash: 'random', socialIdentities: [{ provider: 'APPLE' }] });
+    txMock.user.findUnique.mockResolvedValue({passwordHash:'random',status:'ACTIVE'});
     const res = await request(app).delete('/account/me').send({ confirm: 'DELETE' });
     expect(res.status).toBe(200);
   });
