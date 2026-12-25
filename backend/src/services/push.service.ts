@@ -21,13 +21,18 @@ let webpushConfigured = false;
  */
 function firebaseReady(): boolean {
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) return false;
-  if (!getApps().length) {
-    let raw = env.FIREBASE_SERVICE_ACCOUNT_JSON;
-    if (!raw.trim().startsWith('{')) raw = Buffer.from(raw, 'base64').toString('utf8');
-    const credentials = JSON.parse(raw) as ServiceAccount;
-    initializeApp({ credential: cert(credentials) });
+  try {
+    if (!getApps().length) {
+      let raw = env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      if (!raw.trim().startsWith('{')) raw = Buffer.from(raw, 'base64').toString('utf8');
+      const credentials = JSON.parse(raw) as ServiceAccount;
+      initializeApp({ credential: cert(credentials) });
+    }
+    return true;
+  } catch {
+    logger.error({ event: 'firebase_configuration_failed' });
+    return false;
   }
-  return true;
 }
 
 /**
@@ -44,7 +49,6 @@ function configureWebPush(): boolean {
   } catch (error) {
     logger.error({
       event: 'webpush_configuration_failed',
-      error: error instanceof Error ? error.message : String(error),
     });
     return false;
   }
@@ -73,7 +77,7 @@ export function pushProvider(): 'firebase' | 'webpush' | 'hybrid' | 'disabled' {
 }
 
 export function vapidPublicKey(): string | null {
-  return env.VAPID_PUBLIC_KEY ?? null;
+  return configureWebPush() ? env.VAPID_PUBLIC_KEY ?? null : null;
 }
 
 type StoredToken = {
@@ -139,7 +143,6 @@ async function sendWebPush(token: StoredToken, payload: PushPayload): Promise<'o
       event: 'push_delivery_failed',
       provider: 'webpush',
       status,
-      error: error instanceof Error ? error.message : String(error),
     });
     return 'failed';
   }
@@ -147,9 +150,8 @@ async function sendWebPush(token: StoredToken, payload: PushPayload): Promise<'o
 
 /**
  * Per-token dispatch: WEB tokens go through VAPID, IOS/ANDROID tokens go
- * through Firebase. Tokens whose platform doesn't have a configured
- * provider are marked `active=false` so they stop being tried (e.g. an
- * old WEB token from before VAPID was enabled). Tokens that the provider
+ * through Firebase. Tokens without a configured provider are preserved
+ * for later recovery. Tokens that the provider
  * reports as gone (404/410/registration-token-not-registered) are also
  * deactivated in the same pass.
  *
@@ -161,32 +163,23 @@ export async function sendPushToUser(
   userId: string,
   payload: PushPayload,
 ): Promise<{ configured: boolean; sent: number }> {
-  const tokens = await loadTokens(userId);
-  if (!tokens.length) return { configured: true, sent: 0 };
-
   const firebaseEnabled = firebaseReady();
   const webPushEnabled = configureWebPush();
   if (!firebaseEnabled && !webPushEnabled) {
     return { configured: false, sent: 0 };
   }
 
+  const tokens = await loadTokens(userId);
   let sent = 0;
   const gone: string[] = [];
   for (const item of tokens) {
     let result: 'ok' | 'gone' | 'failed';
     if (item.platform === 'WEB') {
-      if (!webPushEnabled) {
-        // VAPID config was removed; deactivate the stale token.
-        gone.push(item.id);
-        continue;
-      }
+      if (!webPushEnabled) continue;
       result = await sendWebPush(item, payload);
     } else {
       // IOS or ANDROID
-      if (!firebaseEnabled) {
-        gone.push(item.id);
-        continue;
-      }
+      if (!firebaseEnabled) continue;
       result = await sendFirebase(item, payload);
     }
     if (result === 'ok') sent += 1;
