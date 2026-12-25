@@ -11,17 +11,17 @@ vi.mock('../src/config/db.js', () => ({ prisma: {
 vi.mock('../src/services/member-eligibility.service.js', () => ({ assertMemberEligibility: f.assertMember }));
 vi.mock('../src/services/livekit.service.js', () => ({
   verifyBroadcasterMedia: f.verify, livekitPublicConfig: f.configured,
-  startRecording: f.start, stopRecording: f.stop, deleteRoomForModeration: f.remove, inspectBroadcasterMedia: f.inspect,
+  startRecording: f.start, stopRecordingForCleanup: f.stop, deleteRoomForModeration: f.remove, inspectBroadcasterMedia: f.inspect,
 }));
 vi.mock('../src/services/analytics.service.js', () => ({ trackAnalytics: f.analytics }));
 vi.mock('../src/sockets/realtime.js', () => ({ getRealtimeServer: () => null }));
 vi.mock('../src/utils/logger.js', () => ({ logger: { warn: f.warn } }));
 
-const { activatePendingBroadcast, startPendingBroadcastReconciliation } =
+const { activatePendingBroadcast, startPendingBroadcastReconciliation, closeBroadcast, cleanupEndedBroadcast } =
   await import('../src/services/live-publication.service.js');
 beforeEach(() => {
   vi.resetAllMocks();
-  f.findFirst.mockResolvedValue({ id: 'synthetic-room' });
+  f.findFirst.mockResolvedValue({ id: 'synthetic-room', updatedAt: new Date() });
   f.findMany.mockResolvedValue([]);
   f.updateMany.mockResolvedValue({ count: 1 });
   f.transaction.mockImplementation(async (callback) => callback({ liveStream: { updateMany: f.updateMany } }));
@@ -122,7 +122,7 @@ it('requires a second confirmed missing-provider result after grace before closi
     f.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{...active,mediaMissingSince:new Date(Date.now()-40000)}]);
     await vi.advanceTimersByTimeAsync(15000);
     expect(f.remove).toHaveBeenCalledExactlyOnceWith('live-fixture');
-    expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({status:'LIVE',mediaMissingSince:expect.any(Date)}),data:expect.objectContaining({status:'ENDED'})}));
+    expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({AND:[{status:'LIVE',mediaMissingSince:expect.any(Date)}]}),data:expect.objectContaining({status:'ENDED'})}));
   } finally {stop();}
 });
 
@@ -137,4 +137,25 @@ it('keeps durable cleanup marker on expired pending room when provider closure f
     expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({status:'ENDED',providerCleanupPending:true})}));
     expect(f.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({data:{providerCleanupPending:false}}));
   } finally {stop();}
+});
+
+it('host end hides before provider failure and retries both room and recording before clearing marker', async () => {
+  expect(await closeBroadcast('active-fixture','broadcaster',{broadcasterId:'host'})).toBe(true);
+  expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({status:'ENDED', providerCleanupPending:true})}));
+  expect(f.remove).not.toHaveBeenCalled();
+  f.remove.mockRejectedValueOnce(new Error('provider timeout'));
+  expect(await cleanupEndedBroadcast('active-fixture')).toBe(false);
+  expect(f.stop).not.toHaveBeenCalled();
+  f.stop.mockRejectedValueOnce(new Error('egress still active'));
+  expect(await cleanupEndedBroadcast('active-fixture')).toBe(false);
+  expect(f.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({data:{providerCleanupPending:false}}));
+  expect(await cleanupEndedBroadcast('active-fixture')).toBe(true);
+  expect(f.stop).toHaveBeenCalledTimes(2);
+  expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{providerCleanupPending:false}}));
+});
+
+it('preserves a cleanup marker changed by late recording or concurrent DB update', async () => {
+  f.updateMany.mockResolvedValueOnce({count:0});
+  expect(await cleanupEndedBroadcast('ended-fixture')).toBe(false);
+  expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({providerCleanupPending:true,updatedAt:expect.any(Date)})}));
 });
