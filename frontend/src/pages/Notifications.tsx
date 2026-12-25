@@ -7,12 +7,15 @@ import {
   pushSupported,
   subscribeToWebPush,
   unsubscribeFromWebPush,
+  webPushEnabledForAccount,
 } from '../api/notifications';
 import type { InAppNotification } from '../types';
+import { useAuth } from '../store/auth';
 import { getRealtimeSocket } from '../lib/realtime';
 
 export default function Notifications() {
   const navigate = useNavigate();
+  const accountId = useAuth((state) => state.user?.id);
   const [items, setItems] = useState<InAppNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,11 +42,8 @@ export default function Notifications() {
     socket.on('notification:new', onNew);
 
     // Reflect current browser permission + existing push subscription.
-    if (pushSupported() && 'Notification' in window && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.ready
-        .then((reg) => reg.pushManager.getSubscription())
-        .then((sub) => setPushEnabled(Boolean(sub) && Notification.permission === 'granted'))
-        .catch(() => undefined);
+    if (accountId && pushSupported()) {
+      void webPushEnabledForAccount(accountId).then((enabled) => { if (!cancelled) setPushEnabled(enabled); }).catch(() => undefined);
     }
 
     return () => {
@@ -51,18 +51,19 @@ export default function Notifications() {
       socket.off('notification:new', onNew);
 
     };
-  }, [navigate]);
+  }, [navigate, accountId]);
 
   async function handleTogglePush() {
     setPushBusy(true);
     setPushMessage(null);
     try {
+      if (!accountId || useAuth.getState().loggingOut) throw new Error('Sign in again.');
       if (pushEnabled) {
-        await unsubscribeFromWebPush();
+        if (!await unsubscribeFromWebPush(accountId)) throw new Error('Could not confirm notifications were disabled. Please retry.');
         setPushEnabled(false);
         setPushMessage('Notifications disabled.');
       } else {
-        const result = await subscribeToWebPush();
+        const result = await subscribeToWebPush(accountId);
         if (result) {
           setPushEnabled(true);
           setPushMessage("You're subscribed. New matches and messages will alert you.");
