@@ -36,6 +36,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify Apple upload toolchain
+        run: |
+          set -eu
+          xcodebuild -version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK: $SDK_VERSION"
+          test "${SDK_VERSION%%.*}" -ge 26
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -223,6 +231,21 @@ jobs:
               tail -80 "$LOG"
               exit 1
             }
+
+      - name: Verify archived app SDK and version
+        run: |
+          set -eu
+          set -- "$RUNNER_TEMP/App.xcarchive/Products/Applications/"*.app/Info.plist
+          test "$#" -eq 1
+          APP_PLIST="$1"
+          test -f "$APP_PLIST"
+          SDK_NAME="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$APP_PLIST")"
+          echo "Archived SDK: $SDK_NAME"
+          SDK_VERSION="${SDK_NAME#iphoneos}"
+          test "${SDK_VERSION%%.*}" -ge 26
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PLIST"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PLIST"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PLIST"
 
       - name: Export .ipa
         working-directory: frontend/ios/App
