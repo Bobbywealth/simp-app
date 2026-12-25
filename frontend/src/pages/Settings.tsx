@@ -21,6 +21,7 @@ import { API_BASE_URL } from '../api/client';
 import { getDeviceContext, requestApproximateLocation, requestNativePushPermission } from '../capacitor';
 import { disconnectRealtime } from '../lib/realtime';
 import { useAuth } from '../store/auth';
+import { memberGateEpoch } from '../store/memberGate';
 
 const DEFAULT_DISCOVERY: DiscoveryPreferences = {
   minAge: 18,
@@ -129,12 +130,20 @@ export default function Settings() {
     await run(
       'push',
       async () => {
+        const accountId = user?.id;
+        if (!accountId || useAuth.getState().loggingOut) throw new Error('Sign in again.');
+        const epoch = memberGateEpoch();
+        const current = () => !useAuth.getState().loggingOut && useAuth.getState().user?.id === accountId && memberGateEpoch() === epoch;
         const device = await getDeviceContext();
+        if (!current()) throw new Error('Account changed.');
         const result = await requestNativePushPermission({
-          onToken: async (token) => { await registerPushToken({ token, ...device }); },
-          onRoute: (route) => navigate(route),
+          onToken: async (token) => {
+            if (!current()) throw new Error('Account changed.');
+            await registerPushToken({ token, expectedUserId: accountId, ...device });
+          },
+          onRoute: (route) => { if (current()) navigate(route); },
         });
-        if (result === 'unsupported') throw new Error('Push notifications are available in the installed iOS and Android app.');
+        if (result === 'unsupported') throw new Error('Could not register this device for push notifications. Check your connection and try again in the installed iOS or Android app.');
         if (result === 'denied') throw new Error('Permission was denied. Enable notifications in system settings.');
       },
       'Push notifications enabled.',
