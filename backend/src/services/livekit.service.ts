@@ -136,6 +136,10 @@ export async function startRecording(streamId: string): Promise<string | null> {
       data: { recordingEgressId: egress.egressId, recordingUrl: null },
     });
     if (!saved.count) {
+      // The stream ended while the provider was starting its recording.
+      // Keep durable cleanup pending until room and all recording egresses
+      // are confirmed stopped, even if cleanup previously ran.
+      await prisma.liveStream.updateMany({ where: { id: streamId, status: 'ENDED' }, data: { providerCleanupPending: true } });
       await egressClient.stopEgress(egress.egressId);
       return null;
     }
@@ -173,6 +177,28 @@ export async function stopRecording(streamId: string, egressId?: string | null):
     });
     return null;
   }
+}
+
+/** Strict egress cleanup for ended streams: don't clear durable retry
+ * state when the provider status is unknown or an egress still runs. */
+export async function stopRecordingForCleanup(streamId: string): Promise<void> {
+  assertConfigured();
+  const gone = (error: unknown) => {
+    const failure = error as { code?: string; status?: number; statusCode?: number };
+    return failure.code === 'not_found' || failure.status === 404 || failure.statusCode === 404;
+  };
+  let active;
+  try { active = await egressClient.listEgress({ roomName: streamId, active: true }); }
+  catch (error) { if (gone(error)) return; throw error; }
+  await Promise.all(active.map(async (egress) => {
+    if (!egress.egressId) throw new Error('Active egress has no identifier.');
+    try { await egressClient.stopEgress(egress.egressId); }
+    catch (error) { if (!gone(error)) throw error; }
+  }));
+  try {
+    const remaining = await egressClient.listEgress({ roomName: streamId, active: true });
+    if (remaining.length) throw new Error('Live recording has not stopped yet.');
+  } catch (error) { if (!gone(error)) throw error; }
 }
 
 export async function listRecordings(streamId: string): Promise<Array<{ egressId: string; status: string; location?: string }>> {
