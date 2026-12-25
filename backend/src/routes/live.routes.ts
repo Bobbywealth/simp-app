@@ -14,11 +14,8 @@ import { trackAnalytics } from '../services/analytics.service.js';
 import {
   issueLiveToken,
   livekitPublicConfig,
-  deleteRoomForModeration,
-  stopRecording,
-  deleteRoom,
 } from '../services/livekit.service.js';
-import { activatePendingBroadcast } from '../services/live-publication.service.js';
+import { activatePendingBroadcast, cleanupEndedBroadcast, closeBroadcast, PENDING_LIFETIME_MS } from '../services/live-publication.service.js';
 
 export const liveRouter = Router();
 
@@ -118,7 +115,7 @@ liveRouter.get('/live/streams/:id', requireAuth, requireMemberEligibility, async
     const stream = await prisma.liveStream.findFirst({
       where: {
         id: req.params.id,
-        OR: [{ status: 'LIVE' }, { status: 'PENDING', broadcasterId: req.userId! }],
+        OR: [{ status: 'LIVE' }, { status: 'PENDING', broadcasterId: req.userId!, startedAt: { gte: new Date(Date.now() - PENDING_LIFETIME_MS) } }],
         broadcasterId: { notIn: blockedIds },
         broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email),
       },
@@ -160,39 +157,37 @@ liveRouter.post(
         });
       }
 
-      // Confirm old media outside the database transaction. Never hold a
-      // database lock during a network provider operation.
-      const replacementCandidates = input.forceReplace ? await prisma.liveStream.findMany({
-        where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
-        select: { id: true },
-      }) : [];
-      for (const existing of replacementCandidates) await deleteRoomForModeration(existing.id);
-      const cleaned = new Set(replacementCandidates.map((existing) => existing.id));
-      const { stream, replaced } = await prisma.$transaction(async (tx) => {
-        // Serialize concurrent start requests for the same broadcaster.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
-        const existing = await tx.liveStream.findMany({
+      // Hide replaced streams first; verify provider cleanup before creating
+      // another room. An outage keeps the durable marker and blocks overlap.
+      if (input.forceReplace) {
+        const existing = await prisma.liveStream.findMany({
           where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
-          select: { id: true, recordingEgressId: true },
+          select: { id: true },
         });
-        if (existing.length && (!input.forceReplace || existing.some((old) => !cleaned.has(old.id)))) {
-          throw new AppError('stream_already_live', 409, 'You already have a live stream or preview.', {
-            details: { streamId: existing[0]!.id },
-          });
-        }
-        if (existing.length) {
-          await tx.liveStream.updateMany({
-            where: { id: { in: existing.map((old) => old.id) }, status: { in: ['PENDING', 'LIVE'] } },
-            data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
-          });
-        }
-        const stream = await tx.liveStream.create({ data: { broadcasterId: userId, title: input.title, status: 'PENDING' } });
-        return { stream, replaced: existing };
-      });
-      for (const old of replaced) {
-        getRealtimeServer()?.to(`stream:${old.id}`).emit('live:ended', { streamId: old.id });
-        void stopRecording(old.id, old.recordingEgressId).catch(() => undefined);
+        for (const old of existing) await closeBroadcast(old.id, 'replaced', { broadcasterId: userId });
       }
+      const incomplete = await prisma.liveStream.findMany({
+        where: { broadcasterId: userId, status: 'ENDED', providerCleanupPending: true },
+        select: { id: true },
+      });
+      if (input.forceReplace) {
+        for (const old of incomplete) {
+          if (!await cleanupEndedBroadcast(old.id)) throw new AppError('stream_cleanup_pending', 409, 'Previous stream is hidden but media cleanup is still pending. Please retry.');
+        }
+      }
+      const stream = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+        const existing = await tx.liveStream.findFirst({
+          where: { broadcasterId: userId, OR: [{ status: { in: ['PENDING', 'LIVE'] } }, { status: 'ENDED', providerCleanupPending: true }] },
+          select: { id: true, status: true },
+        });
+        if (existing) throw new AppError(
+          existing.status === 'ENDED' ? 'stream_cleanup_pending' : 'stream_already_live',
+          409, existing.status === 'ENDED' ? 'Previous stream media cleanup is pending. Please retry.' : 'You already have a live stream or preview.',
+          { details: { streamId: existing.id } },
+        );
+        return tx.liveStream.create({ data: { broadcasterId: userId, title: input.title, status: 'PENDING' } });
+      });
       res.status(201).json({ streamId: stream.id, startedAt: stream.startedAt });
     } catch (error) {
       next(error);
@@ -217,7 +212,7 @@ liveRouter.post("/live/token", requireAuth, requireMemberEligibility, async (req
       .parse(req.body ?? {});
     const userId = req.userId!;
     const stream = await prisma.liveStream.findFirst({
-      where: { id: input.streamId, OR: [{ status: "LIVE" }, { status: "PENDING", broadcasterId: userId, startedAt: { gte: new Date(Date.now() - 10 * 60 * 1000) } }], broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email) },
+      where: { id: input.streamId, OR: [{ status: "LIVE" }, { status: "PENDING", broadcasterId: userId, startedAt: { gte: new Date(Date.now() - PENDING_LIFETIME_MS) } }], broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email) },
       include: { broadcaster: { select: { id: true, profile: { select: { displayName: true } } } } },
     });
     if (!stream || !(await counterpartEligible(stream.broadcasterId, memberContext(req)))) throw new AppError("stream_not_live", 404, "Stream is not live.");
@@ -272,26 +267,14 @@ liveRouter.post('/live/streams/:id/publish', requireAuth, requireMemberEligibili
 liveRouter.post('/live/streams/:id/end', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const streamId = req.params.id!;
-    const egress = await prisma.liveStream.findFirst({ where: { id: streamId, broadcasterId: req.userId! }, select: { recordingEgressId: true, status: true } });
-    if (!egress) throw new AppError('stream_not_found', 404, 'Live stream not found.');
-    if (egress.status === 'ENDED') { res.json({ ok: true }); return; }
-    await deleteRoomForModeration(streamId);
-    await prisma.liveStream.updateMany({
-      where: { id: streamId, broadcasterId: req.userId!, status: { in: ['PENDING', 'LIVE'] } },
-      data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
-    });
-    getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', { streamId });
-    res.json({ ok: true });
-    setImmediate(() => {
-      void trackAnalytics({
-        event: 'live_ended',
-        userId: req.userId!,
-        source: 'server',
-        properties: { streamId },
-      });
-      // Recording stop is async — we don't gate the response on it.
-      void stopRecording(streamId, egress?.recordingEgressId).catch(() => undefined);
-    });
+    const row = await prisma.liveStream.findFirst({ where: { id: streamId, broadcasterId: req.userId! }, select: { status: true, providerCleanupPending: true } });
+    if (!row) throw new AppError('stream_not_found', 404, 'Live stream not found.');
+    const ended = await closeBroadcast(streamId, 'broadcaster', { broadcasterId: req.userId! });
+    if (ended) void trackAnalytics({ event: 'live_ended', userId: req.userId!, source: 'server', properties: { streamId } }).catch(() => undefined);
+    const cleanupPending = ended || row.providerCleanupPending;
+    if (cleanupPending) void cleanupEndedBroadcast(streamId);
+    // Database end is confirmed; actual room and recording cleanup can retry.
+    res.json({ ok: true, cleanupPending });
   } catch (error) {
     next(error);
   }
@@ -402,14 +385,7 @@ liveRouter.post('/live/streams/:id/report', requireAuth, async (req: AuthedReque
       where: { streamId, status: { in: ['OPEN', 'REVIEWING'] }, createdAt: { gte: new Date(Date.now() - 86_400_000) } },
     });
     if (count >= 3) {
-      await prisma.liveStream.updateMany({
-        where: { id: streamId, status: 'LIVE' },
-        data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
-      });
-      getRealtimeServer()?.to(`stream:${streamId}`).emit('live:ended', {
-        streamId,
-        reason: 'pending_moderation',
-      });
+      if (await closeBroadcast(streamId, 'pending_moderation', { status: 'LIVE' })) void cleanupEndedBroadcast(streamId);
     }
     res.status(201).json({ ok: true, alreadyReported: false });
   } catch (error) {
