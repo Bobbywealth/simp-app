@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { UserResponse } from '../types';
 import { getAccessToken, loadTokens, refreshAccessToken, setTokens } from '../api/client';
 import { logout as apiLogout, me } from '../api/auth';
+import { clearNativePushSession } from '../capacitor';
 import { setSentryUser } from '../lib/sentry';
 
 interface AuthState {
@@ -59,6 +60,8 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    // Invalidate registration callbacks synchronously before revoking the session.
+    void clearNativePushSession();
     await apiLogout().catch(() => setTokens(null, null));
     setSentryUser(null);
     set({ user: null, ready: true });

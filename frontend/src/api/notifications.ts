@@ -30,6 +30,7 @@ export const updateNotificationPreferences = (input: Partial<NotificationPrefere
   });
 export const registerPushToken = (input: {
   token: string;
+  expectedUserId?: string;
   deviceId?: string;
   deviceName?: string;
   platform: 'IOS' | 'ANDROID' | 'WEB';
