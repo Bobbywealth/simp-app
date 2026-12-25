@@ -3,12 +3,14 @@ import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { AppError } from '../utils/errors.js';
+import { registerNativePushToken } from '../services/native-push-registration.service.js';
 import { vapidPublicKey } from '../services/push.service.js';
 
 export const notificationsRouter = Router();
 
 const tokenSchema = z.object({
   token: z.string().min(20).max(4_096),
+  expectedUserId: z.string().min(1).max(200).optional(),
   deviceId: z.string().max(200).optional(),
   deviceName: z.string().max(120).optional(),
   platform: z.enum(['IOS', 'ANDROID', 'WEB']),
@@ -94,19 +96,8 @@ notificationsRouter.patch('/notifications/:id/read', requireAuth, async (req: Au
 notificationsRouter.post('/users/me/push-tokens', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const input = tokenSchema.parse(req.body);
-    const token = await prisma.pushToken.upsert({
-      where: { token: input.token },
-      create: { userId: req.userId!, ...input },
-      update: {
-        // Do NOT overwrite userId — a token presented by a different user
-        // must not be reassigned (prevents push DoS via token theft).
-        deviceId: input.deviceId,
-        deviceName: input.deviceName,
-        platform: input.platform,
-        active: true,
-        lastSeenAt: new Date(),
-      },
-    });
+    if (input.platform === 'WEB') throw new AppError('invalid_push_platform', 400, 'Use web push subscriptions for the browser.');
+    const token = await registerNativePushToken(req.userId!, req.sessionFamilyId, { ...input, platform: input.platform });
 
     // Cap active tokens per user — deactivate the oldest beyond the limit.
     const MAX_PUSH_TOKENS_PER_USER = 10;

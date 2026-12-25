@@ -106,103 +106,104 @@ export async function getDeviceContext(): Promise<{
   }
 }
 
-/**
- * Register for native push notifications and forward the device token
- * to the SIMP backend. Returns one of:
- *   - `'granted'`   permission granted and registration started
- *   - `'denied'`    permission was refused
- *   - `'unsupported'` running on web (no native push available), or the
- *                    FCM plugin is missing / Firebase isn't configured
- *
- * Uses `@capacitor-firebase/messaging` so both iOS and Android get a
- * Firebase Cloud Messaging token. The FCM token is what the backend's
- * `firebase-admin/messaging.send()` consumes — Firebase then routes to
- * APNs on iOS automatically, so no APNs HTTP/2 client is needed on the
- * backend.
- *
- * iOS requires:
- *   - `GoogleService-Info.plist` in `frontend/ios/App/` (drag into Xcode)
- *   - An APNs Auth Key (.p8) uploaded to the Firebase Cloud Messaging
- *     console for the iOS app id `app.simp.client`.
- *
- * Android requires:
- *   - `google-services.json` in `frontend/android/app/`
- *   - The `com.google.gms.google-services` Gradle plugin applied.
- *
- * If those config files aren't in place, this function still returns
- * `'granted'` if permission was granted but `onToken` will never fire
- * because the native SDK won't bootstrap. The backend will simply have
- * no token to send to — pushes for that device are silently dropped
- * (the dispatch service marks missing tokens as `active=false`).
- */
-export async function requestNativePushPermission(callbacks: {
+type NativePushCallbacks = {
   onToken: (token: string) => void | Promise<void>;
   onRoute: (route: string) => void;
-}): Promise<'granted' | 'denied' | 'unsupported'> {
-  if (!isNative()) return 'unsupported';
-  try {
-    const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
-    let permission = await FirebaseMessaging.checkPermissions();
-    if (permission.receive === 'prompt') permission = await FirebaseMessaging.requestPermissions();
-    if (permission.receive !== 'granted') return 'denied';
+};
 
-    await FirebaseMessaging.removeAllListeners();
-    await FirebaseMessaging.addListener('tokenReceived', ({ token }) => void callbacks.onToken(token));
-    await FirebaseMessaging.addListener(
-      'notificationActionPerformed',
-      ({ notification }) => {
-        const data = (notification.data ?? {}) as Record<string, unknown>;
-        const route = data.route;
-        if (typeof route === 'string' && route.startsWith('/')) callbacks.onRoute(route);
-      },
-    );
-    await FirebaseMessaging.getToken();
-    return 'granted';
-  } catch {
-    // Plugin missing or Firebase not configured — treat as unsupported
-    // rather than crashing the app. Token registration is best-effort
-    // until the FCM config files are dropped into the project.
-    return 'unsupported';
-  }
+let pushEpoch = 0;
+let pushOperation: Promise<unknown> = Promise.resolve();
+function serializePush<T>(operation: () => Promise<T>): Promise<T> {
+  const next = pushOperation.then(operation, operation);
+  pushOperation = next.catch(() => undefined);
+  return next;
 }
 
-/**
- * Auto-register the push token without prompting the user. Safe to
- * call on every app launch — it only sends a token to the backend if
- * permission was already granted on a previous session. Use this from
- * a top-level effect so the token is registered proactively rather
- * than waiting for the user to tap "Enable notifications" on the Home
- * banner.
- */
-export async function ensurePushTokenRegistered(callbacks: {
-  onToken: (token: string) => void | Promise<void>;
-  onRoute: (route: string) => void;
-}): Promise<'already-registered' | 'registered' | 'not-granted' | 'unsupported'> {
-  if (!isNative()) return 'unsupported';
-  try {
-    const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
-    const permission = await FirebaseMessaging.checkPermissions();
-    if (permission.receive !== 'granted') return 'not-granted';
+/** Invalidate callbacks synchronously, then clear provider registration after
+ * any in-flight getToken call finishes. Logout never waits on the provider. */
+export function clearNativePushSession(): Promise<void> {
+  pushEpoch++;
+  if (!isNative()) return Promise.resolve();
+  return serializePush(async () => {
+    try {
+      const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
+      await FirebaseMessaging.removeAllListeners().catch(() => undefined);
+      await FirebaseMessaging.removeAllDeliveredNotifications().catch(() => undefined);
+      await FirebaseMessaging.deleteToken().catch(() => undefined);
+    } catch { /* backend session revocation still proceeds */ }
+  });
+}
 
-    await FirebaseMessaging.removeAllListeners();
-    await FirebaseMessaging.addListener('tokenReceived', ({ token }) => void callbacks.onToken(token));
-    await FirebaseMessaging.addListener(
-      'notificationActionPerformed',
-      ({ notification }) => {
-        const data = (notification.data ?? {}) as Record<string, unknown>;
-        const route = data.route;
-        if (typeof route === 'string' && route.startsWith('/')) callbacks.onRoute(route);
-      },
-    );
-    const { token } = await FirebaseMessaging.getToken();
-    if (token) {
-      await callbacks.onToken(token);
-      return 'already-registered';
+type PushRegistrationResult = 'granted' | 'denied' | 'not-granted' | 'unsupported';
+async function configureNativePush(callbacks: NativePushCallbacks, prompt: boolean): Promise<PushRegistrationResult> {
+  if (!isNative()) return 'unsupported';
+  const epoch = ++pushEpoch;
+  const active = () => epoch === pushEpoch;
+  return serializePush(async () => {
+    if (!active()) return 'unsupported';
+    try {
+      const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
+      let permission = await FirebaseMessaging.checkPermissions();
+      if (!active()) return 'unsupported';
+      if (prompt && permission.receive === 'prompt') permission = await FirebaseMessaging.requestPermissions();
+      if (!active()) return 'unsupported';
+      if (permission.receive !== 'granted') return prompt ? 'denied' : 'not-granted';
+      const pending = new Map<string, Promise<void>>();
+      const registerToken = (token: string) => {
+        if (!active() || !token) return Promise.resolve();
+        const existing = pending.get(token);
+        if (existing) return existing;
+        const promise = Promise.resolve().then(() => {
+          if (!active()) throw new Error('Registration superseded.');
+          return callbacks.onToken(token);
+        }).catch((error) => {
+          pending.delete(token);
+          throw error;
+        });
+        pending.set(token, promise);
+        return promise;
+      };
+      await FirebaseMessaging.removeAllListeners();
+      if (!active()) return 'unsupported';
+      await FirebaseMessaging.addListener('tokenReceived', ({ token }) => {
+        if (active()) void registerToken(token).catch(() => undefined);
+      });
+      if (!active()) return 'unsupported';
+      await FirebaseMessaging.addListener('notificationActionPerformed', ({ notification }) => {
+        if (!active()) return;
+        const route = ((notification.data ?? {}) as Record<string, unknown>).route;
+        if (typeof route === 'string' && route.startsWith('/') && !route.startsWith('//') && !route.includes('\\')) callbacks.onRoute(route);
+      });
+      if (!active()) return 'unsupported';
+      const { token } = await FirebaseMessaging.getToken();
+      if (!active() || !token) return 'unsupported';
+      try {
+        await registerToken(token);
+      } catch (error) {
+        // Never reassign an existing token. A new account can rotate the
+        // provider token once if its previous owner registration survives.
+        if (!active() || (error as { code?: string }).code !== 'push_token_account_conflict') throw error;
+        await FirebaseMessaging.deleteToken();
+        if (!active()) return 'unsupported';
+        const rotated = await FirebaseMessaging.getToken();
+        if (!active() || !rotated.token || rotated.token === token) return 'unsupported';
+        await registerToken(rotated.token);
+      }
+      return active() ? 'granted' : 'unsupported';
+    } catch {
+      return 'unsupported';
     }
-    return 'registered';
-  } catch {
-    return 'unsupported';
-  }
+  });
+}
+
+export async function requestNativePushPermission(callbacks: NativePushCallbacks): Promise<'granted' | 'denied' | 'unsupported'> {
+  const result = await configureNativePush(callbacks, true);
+  return result === 'not-granted' ? 'denied' : result;
+}
+
+export async function ensurePushTokenRegistered(callbacks: NativePushCallbacks): Promise<'already-registered' | 'registered' | 'not-granted' | 'unsupported'> {
+  const result = await configureNativePush(callbacks, false);
+  return result === 'granted' ? 'already-registered' : result === 'denied' ? 'not-granted' : result;
 }
 
 export async function requestApproximateLocation(): Promise<{ latitude: number; longitude: number }> {

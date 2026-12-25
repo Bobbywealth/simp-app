@@ -8,6 +8,7 @@ import { assertEmailConfigured, sendPasswordResetEmail, sendVerificationEmail } 
 import { hashPassword, verifyPassword } from '../utils/password.js';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
+import { revokeSessionAndNativePush } from './native-push-registration.service.js';
 import { verifyAppleIdentityToken } from './apple-auth.service.js';
 import {
   signAccessToken,
@@ -284,10 +285,7 @@ async function refreshOnce(refreshToken: string, context: SessionContext = {}) {
 }
 
 export async function logout(refreshToken: string) {
-  await prisma.refreshToken.updateMany({
-    where: { tokenHash: hashToken(refreshToken), revokedAt: null },
-    data: { revokedAt: new Date() },
-  });
+  await revokeSessionAndNativePush(hashToken(refreshToken));
 }
 
 export async function logoutAll(userId: string) {
