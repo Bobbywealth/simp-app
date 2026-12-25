@@ -32,6 +32,8 @@ app.use((err: any, _req: any, res: any, _next: any) => res.status(err instanceof
 const external = 'https://tracking.example.test/private.png';
 const staticCover = 'https://mysimp.com/landing/rooftop-dinner.png';
 beforeEach(() => {
+  vi.clearAllMocks();
+  db.$transaction.mockImplementation(async (cb:any)=>cb(db));
   db.experience.findUnique.mockResolvedValue({ id: 'plan', hostId: 'member', isActive: true, status: 'OPEN' });
   db.experienceRequest.findFirst.mockResolvedValue(null);
   db.planMessage.findFirst.mockResolvedValue({ id: 'msg', senderId: 'other', body: 'actual text' });

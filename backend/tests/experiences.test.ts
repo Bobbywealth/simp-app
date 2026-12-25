@@ -19,6 +19,7 @@ const { prismaMock, authState } = vi.hoisted(() => ({
       findUnique: vi.fn(),
       update: vi.fn(),
     },
+    experiencePublishReceipt: { findUnique: vi.fn(), create: vi.fn() },
     experienceRequest: {
       create: vi.fn(),
       upsert: vi.fn(),
@@ -137,6 +138,7 @@ beforeEach(() => {
   prismaMock.match.findUnique.mockResolvedValue(null);
   prismaMock.match.create.mockResolvedValue({id:'match-1'});
   prismaMock.$transaction.mockImplementation(async (cb:any)=>cb(prismaMock));
+  prismaMock.experiencePublishReceipt.findUnique.mockResolvedValue(null);
 });
 
 describe('POST /experiences', () => {
@@ -164,8 +166,8 @@ describe('POST /experiences', () => {
     expect(prismaMock.experience.create).not.toHaveBeenCalled();
   });
 
-  it('rejects capacity below 2', async () => {
-    const res = await request(app).post('/experiences').send({ ...validCreateBody(), capacity: 1 });
+  it('rejects capacity below 1', async () => {
+    const res = await request(app).post('/experiences').send({ ...validCreateBody(), capacity: 0 });
 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('validation_error');

@@ -788,10 +788,17 @@ test("host creates an experience with caller-owned hostId", async () => {
   assert.equal(r.status, 201);
   assert.equal(f.state.created[0].hostId, "viewer1");
 });
+test("a hosted plan may have exactly one guest in addition to the host", async () => {
+  const f = experiencesFixture();
+  const r = await request(f.app).post("/experiences").send({ ...validExperience(), capacity: 1 });
+  assert.equal(r.status, 201);
+  assert.equal(f.state.created[0].hostId, "viewer1");
+  assert.equal(f.state.created[0].capacity, 1);
+});
 for (const [label, patch] of [
   ["past date", { startsAt: "2020-01-01T00:00:00Z" }],
   ["oversize capacity", { capacity: 100 }],
-  ["undersize capacity", { capacity: 1 }],
+  ["undersize capacity", { capacity: 0 }],
   ["invalid category", { category: "FAKE" }],
   ["blank title", { title: " " }],
   ["negative price", { priceCents: -1 }],
