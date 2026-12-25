@@ -459,6 +459,7 @@ function messagingFixture(overrides = {}) {
     ...overrides.state,
   };
   const tx = {
+    $executeRaw: async () => 1,
     tosVersion: testTosVersion,
     user: {
       findUnique: async ({ where }) => eligibleFixtureMember(where.id, undefined, overrides.actor ?? {}),
@@ -500,6 +501,7 @@ function messagingFixture(overrides = {}) {
     "../utils/sanitize.js": { sanitizeMessage },
     "./member-eligibility.service.js": memberEligibilityModules(tx).service,
     "./member-media.js": memberMedia,
+    "./relationship-lock.js": source("backend/src/services/relationship-lock.ts"),
     "./notification.service.js": {
       createNotification: async () => ({ id: "n1" }),
       dispatchNotification: async () => {
@@ -557,7 +559,7 @@ test("message persists sanitized content and dispatches once", async () => {
   assert.ok(f.state.events.some((e) => e.event === "message:new"));
 });
 test("same clientId does not resend or renotify", async () => {
-  const f = messagingFixture({ existing: { id: "old", senderId: "u1" } });
+  const f = messagingFixture({ existing: { id: "old", senderId: "u1", body: "Hello" } });
   await f.service.sendMessage({
     conversationId: "c1",
     senderId: "u1",
