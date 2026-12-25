@@ -1,67 +1,133 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { getConversations } from '../api/messages';
-import type { ConversationSummary, Message } from '../types';
+import type { ConversationSummary } from '../types';
 import { getRealtimeSocket } from '../lib/realtime';
 import { SimpLogo } from '../components/SimpLogo';
 import { ShareButton } from '../components/ShareButton';
 import { useAuth } from '../store/auth';
 
-const editorialProfiles = ['/editorial/profiles/women-02.jpg', '/editorial/profiles/men-03.jpg', '/editorial/profiles/women-05.jpg', '/editorial/profiles/men-07.jpg'];
+import { memberGateEpoch, useMemberGate } from '../store/memberGate';
 
 export default function Messages() {
+  const userId = useAuth((state) => state.user?.id);
+  const epoch = useMemberGate(state => state.epoch);
+  if (!userId) return <p role="alert">Sign in to view your conversations.</p>;
+  return <ScopedInbox key={JSON.stringify([userId, epoch])} userId={userId} epoch={epoch}/>;
+}
+
+function ScopedInbox({ userId, epoch }: { userId: string; epoch: number }) {
   const navigate = useNavigate();
-  const user = useAuth((state) => state.user);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  async function load(append = false) {
-    if (append) setLoadingMore(true); else setLoading(true);
-    setError(null);
-    try {
-      const response = await getConversations(append ? cursor ?? undefined : undefined);
-      setConversations(current => append ? [...new Map([...current, ...response.conversations].map(item => [item.id, item])).values()] : response.conversations);
-      setCursor(response.nextCursor);
-      setHasMore(response.hasMore);
-    } catch (value) {
-      setError((value as Error).message);
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
-    }
-  }
+  const controller = useRef<(append?: boolean) => void>(() => {});
 
   useEffect(() => {
-    void load();
-    const socket = getRealtimeSocket();
-    const onUpdate = (payload: { conversationId: string; message: Message; senderId: string }) => {
-      const currentUserId = user?.id;
-      const isFromOther = (payload.senderId ?? payload.message.senderId) !== currentUserId;
-      setConversations((current) => {
-        const found = current.find((item) => item.id === payload.conversationId);
-        if (!found) {
-          void load();
-          return current;
+    let active = true;
+    let inFlight = false;
+    let pendingRefresh = false;
+    let pendingAppend = false;
+    let revision = 0;
+    let pagesLoaded = 1;
+    let nextCursor: string | null = null;
+    let initialized = false;
+    const current = () => active && useAuth.getState().user?.id === userId && memberGateEpoch() === epoch;
+    const run = async (append = false) => {
+      if (!current()) return;
+      if (inFlight) {
+        if (!append) pendingRefresh = true;
+        else if (nextCursor) { pendingAppend = true; setLoadingMore(true); }
+        return;
+      }
+      if (append && !nextCursor) return;
+      inFlight = true;
+      const requestRevision = revision;
+      const valid = () => current() && requestRevision === revision;
+      if (append) setLoadingMore(true);
+      else if (!initialized) setLoading(true);
+      setError(null);
+      try {
+        const rows: ConversationSummary[] = [];
+        let cursor = append ? nextCursor : null;
+        let fetchedPages = 0;
+        const targetPages = append ? 1 : pagesLoaded;
+        do {
+          const response = await getConversations(cursor ?? undefined);
+          if (!valid()) return;
+          rows.push(...response.conversations);
+          fetchedPages++;
+          const proposedCursor: string | null = response.hasMore ? response.nextCursor : null;
+          cursor = proposedCursor && proposedCursor !== cursor ? proposedCursor : null;
+        } while (cursor && fetchedPages < targetPages);
+        if (!valid()) return;
+        // Re-fetch the loaded page window so revoked/deleted rows don't survive
+        // a refresh merely because they happened to be on an older page.
+        setConversations(previous => [...new Map([...(append ? previous : []), ...rows].map(row => [row.id, row])).values()]);
+        pagesLoaded = append ? pagesLoaded + fetchedPages : fetchedPages;
+        nextCursor = cursor;
+        setHasMore(Boolean(cursor));
+        initialized = true;
+      } catch {
+        if (!valid()) return;
+        // An unavailable authorized read cannot validate cached private previews.
+        setConversations([]);
+        setHasMore(false);
+        nextCursor = null;
+        pagesLoaded = 1;
+        initialized = false;
+        setError('Unable to verify your conversations. Try again.');
+      } finally {
+        inFlight = false;
+        if (current()) {
+          setLoading(false);
+          setLoadingMore(false);
+          if (pendingRefresh) {
+            pendingRefresh = false;
+            void run();
+          } else if (pendingAppend) {
+            pendingAppend = false;
+            void run(true);
+          }
         }
-        const updated = {
-          ...found,
-          latestMessage: payload.message,
-          updatedAt: payload.message.createdAt,
-          unreadCount: isFromOther && found.latestMessage?.id !== payload.message.id ? found.unreadCount + 1 : found.unreadCount,
-        };
-        return [updated, ...current.filter((item) => item.id !== payload.conversationId)];
-      });
+      }
     };
-    socket.on('inbox:update', onUpdate);
+    controller.current = append => void run(append);
+    const refresh = () => { if (document.visibilityState !== 'hidden') void run(); };
+    const onBlock = (payload: { userId?: string; byUserId?: string } | null) => {
+      if (!current()) return;
+      const peer = payload?.byUserId ?? payload?.userId;
+      if (!peer || peer === userId) return;
+      revision++; // A read started before this revocation can never restore it.
+      setConversations(rows => rows.filter(row => row.otherUser.userId !== peer));
+      void run();
+    };
+    const socket = getRealtimeSocket();
+    // Socket payloads may be delayed or out of order. Do not trust their text,
+    // unread counts or conversation membership; use an authenticated read.
+    socket.on('inbox:update', refresh);
+    socket.on('connect', refresh);
+    socket.on('safety:block', onBlock);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('simp:inbox-read', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const timer = window.setInterval(() => { if (!inFlight) refresh(); }, 15_000);
+    void run();
     return () => {
-      socket.off('inbox:update', onUpdate);
+      active = false;
+      controller.current = () => {};
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('simp:inbox-read', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      socket.off('inbox:update', refresh);
+      socket.off('connect', refresh);
+      socket.off('safety:block', onBlock);
     };
-  }, [user?.id]);
+  }, [userId, epoch]);
 
   return (
     <div className="relative flex min-h-screen flex-col bg-ink-950 text-white">
@@ -91,7 +157,7 @@ export default function Messages() {
         {!loading && error && (
           <div className="mx-2 mt-16 rounded-2xl border border-red-400/20 bg-red-500/5 p-6 text-center">
             <p className="text-sm text-white/70">{error}</p>
-            <button type="button" onClick={() => void load()} className="btn-gold-outline mt-4 px-5 py-2 text-xs uppercase tracking-[0.18em]">
+            <button type="button" onClick={() => controller.current()} className="btn-gold-outline mt-4 px-5 py-2 text-xs uppercase tracking-[0.18em]">
               Try again
             </button>
           </div>
@@ -99,13 +165,13 @@ export default function Messages() {
         {!loading && !error && conversations.length === 0 && (
           <div className="flex flex-col items-center px-6 py-16 text-center">
             <SimpLogo size={58} variant="emblem" />
-            <h2 className="display-heading mt-5 text-2xl font-light">A conversation starts with a match</h2>
-            <p className="mt-2 text-sm leading-relaxed text-white/60">Match with someone and start a conversation.</p>
+            <h2 className="display-heading mt-5 text-2xl font-light">Make a plan. Keep in touch.</h2>
+            <p className="mt-2 text-sm leading-relaxed text-white/60">Connect through an experience and keep the conversation going here.</p>
             <button type="button" onClick={() => navigate('/discover')} className="btn-gold mt-6 px-7 py-3 text-xs font-semibold uppercase tracking-[0.18em]">
-              Browse experiences
+              Browse plans
             </button>
             <div className="mt-6">
-              <ShareButton text="Join me on SIMP - let's chat!" />
+              <ShareButton text="Join me on SIMP and make a plan!" />
             </div>
           </div>
         )}
@@ -126,7 +192,7 @@ export default function Messages() {
                   <div className="relative h-20 w-16 shrink-0 overflow-hidden rounded-[1.15rem] border border-white/15 bg-ink-800">
                     {conversation.otherUser.thumbnailUrl || conversation.otherUser.photoUrl ? (
                       <img
-                        src={conversation.otherUser.thumbnailUrl ?? conversation.otherUser.photoUrl ?? editorialProfiles[index % editorialProfiles.length]}
+                        src={conversation.otherUser.thumbnailUrl ?? conversation.otherUser.photoUrl ?? undefined}
                         alt={conversation.otherUser.displayName}
                         className="h-full w-full object-cover"
                         loading="lazy"
@@ -153,7 +219,7 @@ export default function Messages() {
                           ? conversation.latestMessage.deletedAt
                             ? 'Message removed'
                             : conversation.latestMessage.body
-                          : 'You matched. Say hello.'}
+                          : 'Say hello when you’re ready.'}
                       </p>
                       {conversation.unreadCount > 0 && (
                         <span className="flex min-w-5 items-center justify-center rounded-full bg-gold-400 px-1.5 py-0.5 text-[10px] font-bold text-black">
@@ -165,7 +231,7 @@ export default function Messages() {
                 </button>
               </motion.li>
             ))}
-          </ul>{hasMore && <button className="btn-gold-outline mx-auto mt-7 flex" disabled={loadingMore} onClick={() => void load(true)}>{loadingMore ? 'Loading…' : 'Load more conversations'}</button>}</>
+          </ul>{hasMore && <button className="btn-gold-outline mx-auto mt-7 flex" disabled={loadingMore} onClick={() => controller.current(true)}>{loadingMore ? 'Loading…' : 'Load more conversations'}</button>}</>
         )}
       </main>
     </div>
