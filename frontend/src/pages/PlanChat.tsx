@@ -4,6 +4,7 @@ import {
   getExperience,
   getPlanChat,
   sendPlanChat,
+  reportPlanMessage, PLAN_REPORT_CATEGORIES, type PlanReportCategory,
   type PlanChatMessage,
 } from '../api/experiences';
 import { getRealtimeSocket } from '../lib/realtime';
@@ -22,6 +23,11 @@ export default function PlanChat() {
   const [error, setError] = useState<string | null>(null);
   const [composer, setComposer] = useState('');
   const [sending, setSending] = useState(false);
+  const [reportTarget, setReportTarget] = useState<PlanChatMessage | null>(null);
+  const [reportCategory, setReportCategory] = useState<PlanReportCategory>('HARASSMENT');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reporting, setReporting] = useState(false);
+  const [reportNotice, setReportNotice] = useState('');
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
 
@@ -104,6 +110,17 @@ export default function PlanChat() {
     }
   }
 
+  async function submitReport(e: FormEvent) {
+    e.preventDefault();
+    if (!id || !reportTarget || reporting) return;
+    setReporting(true); setReportNotice('');
+    try {
+      await reportPlanMessage(id, reportTarget.id, reportCategory, reportDetails.trim() || undefined);
+      setReportTarget(null); setReportDetails(''); setReportNotice('Report submitted for review.');
+    } catch { setReportNotice('Report could not be submitted. Please try again.'); }
+    finally { setReporting(false); }
+  }
+
   return (
     <div className="relative flex h-screen min-h-0 flex-col bg-ink-950 text-white">
       <header className="relative z-10 flex items-center justify-between border-b border-white/10 px-5 pb-3 pt-safe pt-5">
@@ -149,11 +166,19 @@ export default function PlanChat() {
                   <p className={`mt-1 text-[10px] ${m.mine ? 'text-ink-950/60' : 'text-white/60'}`}>
                     {new Date(m.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                   </p>
+                  {!m.mine && <button type="button" className="mt-1 text-xs underline text-white/80" onClick={() => { setReportTarget(m); setReportCategory('HARASSMENT'); setReportDetails(''); setReportNotice(''); }}>Report message</button>}
                 </div>
               </div>
             ))}
           </div>
 
+          {reportNotice && <p role="status" className="px-4 py-2 text-sm text-white/80">{reportNotice}</p>}
+          {reportTarget && <form onSubmit={submitReport} className="relative z-20 border-t border-white/10 p-4 space-y-2" aria-label="Report group chat message">
+            <p className="font-semibold">Report message from {reportTarget.senderName ?? 'Guest'}</p>
+            <label className="block text-sm">Reason<select value={reportCategory} onChange={(e) => setReportCategory(e.target.value as PlanReportCategory)} className="input-luxe block w-full">{PLAN_REPORT_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            <label className="block text-sm">Additional details (optional)<textarea value={reportDetails} onChange={(e) => setReportDetails(e.target.value)} maxLength={1000} rows={2} className="input-luxe block w-full" /></label>
+            <div className="flex gap-3"><button type="button" disabled={reporting} onClick={() => setReportTarget(null)} className="min-h-11 underline">Cancel</button><button type="submit" disabled={reporting} className="btn-gold min-h-11 px-4">Submit report</button></div>
+          </form>}
           <form onSubmit={onSend} className="relative z-10 flex items-end gap-2 border-t border-white/10 px-4 py-3" style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 12px)' }}>
             <textarea
               value={composer}

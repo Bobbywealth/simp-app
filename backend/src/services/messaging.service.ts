@@ -3,6 +3,7 @@ import { prisma } from '../config/db.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 import { AppError } from '../utils/errors.js';
 import { requireEligiblePair } from './member-eligibility.service.js';
+import { assertTextMessage, publicMessage } from './member-media.js';
 import { sanitizeMessage } from '../utils/sanitize.js';
 import { createNotification, dispatchNotification } from './notification.service.js';
 
@@ -55,6 +56,9 @@ export type SendMessageInput = {
 };
 
 export async function sendMessage(input: SendMessageInput) {
+  assertTextMessage(input);
+  const body = sanitizeMessage(input.body).trim();
+  if (!body) throw new AppError('empty_message', 400, 'Enter a message.');
   const result = await prisma.$transaction(async (tx) => {
     const { conversation, other } = await authorizeConversation(
       tx,
@@ -83,9 +87,8 @@ export async function sendMessage(input: SendMessageInput) {
         conversationId: input.conversationId,
         senderId: input.senderId,
         clientId: input.clientId,
-        body: sanitizeMessage(input.body),
-        messageType: input.messageType ?? 'TEXT',
-        imageUrl: input.imageUrl,
+        body,
+        messageType: 'TEXT',
       },
     });
     await Promise.all([
@@ -119,7 +122,7 @@ export async function sendMessage(input: SendMessageInput) {
     };
   });
 
-  if (!result.created) return result.message;
+  if (!result.created) return publicMessage(result.message);
   const io = getRealtimeServer();
   const recipientConnected = Boolean(io?.sockets.adapter.rooms.get(`user:${result.recipientId}`)?.size);
   let message = result.message;
@@ -129,13 +132,13 @@ export async function sendMessage(input: SendMessageInput) {
       data: { deliveredAt: new Date() },
     });
   }
-  io?.to(`conversation:${input.conversationId}`).emit('message:new', message);
+  io?.to(`conversation:${input.conversationId}`).emit('message:new', publicMessage(message));
   io?.to(`user:${result.recipientId}`).emit('inbox:update', {
     conversationId: input.conversationId,
-    message,
+    message: publicMessage(message),
   });
   if (result.notificationId) await dispatchNotification(result.notificationId);
-  return message;
+  return publicMessage(message);
 }
 
 export async function markMessagesDelivered(

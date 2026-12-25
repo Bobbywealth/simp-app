@@ -225,6 +225,7 @@ function shell(user = profileUser) {
   const socket = socketMock();
   const api = { count: 2 };
   const mod = source("frontend/src/components/AppShell.tsx", {
+    "../store/memberGate": source("frontend/src/store/memberGate.ts"),
     "../store/auth": { useAuth: (fn) => fn({ user }) },
     "../api/messages": { getUnreadMessageCount: async () => ({ ...api }) },
     "../lib/realtime": { getRealtimeSocket: () => socket },
@@ -323,6 +324,7 @@ function apiClient(fetcher) {
   return source(
     "frontend/src/api/client.ts",
     {
+      "../store/memberGate": source("frontend/src/store/memberGate.ts"),
       "../capacitor": {
         getDeviceContext: async () => ({ platform: "WEB" }),
         hydrateRefreshTokenNative: async () => null,
@@ -368,17 +370,22 @@ test("API keeps refresh credentials in HttpOnly cookie path, not localStorage", 
 test("simultaneous 401s share one refresh request", async () => {
   let refreshes = 0;
   let calls = 0;
+  // Same authenticated scope before/after rotation; a changed identity must not replay requests.
+  const claim = Buffer.from(JSON.stringify({ sub: "synthetic-member", sid: "synthetic-family" })).toString("base64url");
+  const stale = `header.${claim}.stale`;
+  const fresh = `header.${claim}.fresh`;
   const api = apiClient(async (url, init) => {
     if (url.endsWith("/auth/refresh")) {
       refreshes++;
       await new Promise((r) => setTimeout(r, 15));
-      return new Response(JSON.stringify({ accessToken: "fresh" }));
+      return new Response(JSON.stringify({ accessToken: fresh }));
     }
     calls++;
-    return init.headers.get("Authorization") === "Bearer fresh"
+    return init.headers.get("Authorization") === `Bearer ${fresh}`
       ? new Response(JSON.stringify({ ok: true }))
       : new Response("{}", { status: 401 });
   });
+  await api.setTokens(stale);
   const values = await Promise.all([
     api.apiFetch("/one"),
     api.apiFetch("/two"),
@@ -431,6 +438,7 @@ function memberEligibilityModules(prisma) {
   return { service, middleware };
 }
 
+const memberMedia = source("backend/src/services/member-media.ts", { "../utils/errors.js": errors });
 function messagingFixture(overrides = {}) {
   const match = {
     id: "m1",
@@ -489,6 +497,7 @@ function messagingFixture(overrides = {}) {
     "../utils/errors.js": errors,
     "../utils/sanitize.js": { sanitizeMessage },
     "./member-eligibility.service.js": memberEligibilityModules(tx).service,
+    "./member-media.js": memberMedia,
     "./notification.service.js": {
       createNotification: async () => ({ id: "n1" }),
       dispatchNotification: async () => {
@@ -745,6 +754,7 @@ function experiencesFixture(overrides = {}) {
       "../services/photo-visibility.js": publicPhotoPolicy,
       "../services/member-eligibility.service.js": eligibility.service,
       "../middleware/member-eligibility.js": eligibility.middleware,
+      "../services/member-media.js": memberMedia,
     },
   );
   const app = express();
@@ -974,6 +984,7 @@ function chatFixture(overrides = {}) {
   const auth = { requireAuth: (req, _res, next) => { req.userId = overrides.userId ?? "guest1"; next(); } };
   const eligibility = memberEligibilityModules(prisma);
   const { planChatRouter } = source("backend/src/routes/plan-chat.routes.ts", {
+    "../utils/sanitize.js": { sanitizeMessage },
     "../config/db.js": { prisma },
     "../services/photo-visibility.js": publicPhotoPolicy,
     "../services/member-eligibility.service.js": eligibility.service,
@@ -1944,3 +1955,19 @@ test('admin UI exposes photo review, cancel and conversation evidence',()=>{cons
 test('Cloudinary signed private URLs use the url-safe base64 signature, not hex',()=>{const cs=fs.readFileSync('backend/src/services/cloudinary.service.ts','utf8');const seg=cs.slice(cs.indexOf('export function cloudinarySignedDeliveryUrl'),cs.indexOf('export function cloudinaryThumbnailUrl'));assert.ok(seg.includes("digest('base64')"));assert.equal(seg.includes("digest('hex')"),false);});
 test('admin verification selfies only use signed URLs for private assets; legacy uploads keep the plain URL',()=>{const a=fs.readFileSync('backend/src/routes/admin.routes.ts','utf8');assert.ok(a.includes('(private|authenticated)'));});
 test('admin dropdown options have an opaque background so choices are visible without hover',()=>{const css=fs.readFileSync('frontend/src/styles/globals.css','utf8');assert.ok(/select\.input-luxe option/.test(css));});
+
+// UGC regressions coexist with the native photo-policy and eligibility checks.
+test("member attachment URLs fail closed, but typed text links remain text", () => {
+  for (const messageType of ["TEXT", "IMAGE"]) assert.throws(() => memberMedia.assertTextMessage({messageType,imageUrl:"https://tracking.example.invalid/pixel.png"}), /Image messages/);
+  assert.doesNotThrow(() => memberMedia.assertTextMessage({messageType:"TEXT"}));
+  assert.equal(memberMedia.publicMessage({messageType:"TEXT",body:"https://example.invalid",imageUrl:"https://tracker.invalid"}).body,"https://example.invalid");
+});
+test("legacy image records expose no auto-load URL and only safe placeholder text", () => {
+  const row = {messageType:"IMAGE",imageUrl:"https://remote.invalid/a",body:"remote image"};
+  assert.deepEqual(memberMedia.publicMessage(row), {...row,imageUrl:null,body:"[Image unavailable]"});
+});
+test("experience cover checks exact shipped first-party asset", () => {
+  const trusted = "https://mysimp.com/landing/rooftop-dinner.png";
+  assert.equal(memberMedia.publicExperience({imageUrl:trusted}).imageUrl,trusted);
+  for (const url of [trusted+"?tracking=1", "https://mysimp.com.example.invalid/landing/rooftop-dinner.png", "https://mysimp.com/other.png"]) assert.equal(memberMedia.publicExperience({imageUrl:url}).imageUrl,null);
+});

@@ -25,8 +25,6 @@ export default function CreateExperience() {
   const [venue, setVenue] = useState('');
   const [logistics, setLogistics] = useState('');
   const [description, setDescription] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
-  const [imageBroken, setImageBroken] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -51,9 +49,6 @@ export default function CreateExperience() {
     if (price.trim() && (Number.isNaN(Number(price)) || Number(price) < 0)) {
       next.price = 'Enter a valid price, or leave it blank for free.';
     }
-    if (imageUrl.trim() && !/^https?:\/\/.+\..+/.test(imageUrl.trim())) {
-      next.imageUrl = 'Enter a valid image URL starting with http(s)://.';
-    }
     if (description.length > 1000) next.description = 'Keep it under 1000 characters.';
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -73,7 +68,6 @@ export default function CreateExperience() {
         startsAt: new Date(startsAt).toISOString(),
         priceCents: price.trim() ? Math.round(Number(price) * 100) : undefined,
         capacity,
-        imageUrl: imageUrl.trim() || undefined,
         venue: venue.trim() || undefined,
         logistics: logistics.trim() || undefined,
       });
@@ -240,35 +234,7 @@ export default function CreateExperience() {
             error={errors.description}
           />
 
-          <Input
-            label="Cover image URL (optional)"
-            name="imageUrl"
-            type="url"
-            value={imageUrl}
-            onChange={(e) => {
-              setImageUrl(e.target.value);
-              setImageBroken(false);
-            }}
-            placeholder="https://…"
-            error={errors.imageUrl}
-          />
-
-          {imageUrl.trim() && !errors.imageUrl && (
-            <div className="overflow-hidden rounded-2xl border border-white/10">
-              {!imageBroken ? (
-                <img
-                  src={imageUrl.trim()}
-                  alt="Cover preview"
-                  className="aspect-video w-full object-cover"
-                  onError={() => setImageBroken(true)}
-                />
-              ) : (
-                <p className="px-4 py-6 text-center text-xs text-red-700">
-                  Couldn't load that image. Check the URL and try another.
-                </p>
-              )}
-            </div>
-          )}
+          <p className="text-xs text-white/60">SIMP adds a themed cover based on your category. Custom image uploads are not available yet.</p>
 
           {submitError && (
             <p className="rounded-xl border border-red-300/30 bg-red-300/10 px-4 py-3 text-xs text-red-700" role="alert">
