@@ -85,14 +85,24 @@ type StoredToken = {
   token: string;
   subscription: unknown;
   endpoint: string | null;
+  deviceId: string | null;
   platform: 'IOS' | 'ANDROID' | 'WEB';
 };
 
 async function loadTokens(userId: string): Promise<StoredToken[]> {
-  return prisma.pushToken.findMany({
-    where: { userId, active: true },
-    select: { id: true, token: true, subscription: true, endpoint: true, platform: true },
+  const tokens = await prisma.pushToken.findMany({
+    where: { userId, active: true, user: { status: 'ACTIVE', deletedAt: null } },
+    select: { id: true, token: true, subscription: true, endpoint: true, deviceId: true, platform: true },
   });
+  if (!tokens.some((token) => token.platform !== 'WEB')) return tokens;
+  // The provider token is not proof of a current login. A remote signout,
+  // session expiry or previous client can leave a stale active token.
+  const sessions = await prisma.refreshToken.findMany({
+    where: { userId, revokedAt: null, expiresAt: { gt: new Date() }, platform: { in: ['IOS', 'ANDROID'] }, deviceId: { not: null } },
+    select: { deviceId: true, platform: true },
+  });
+  return tokens.filter((token) => token.platform === 'WEB' ||
+    (Boolean(token.deviceId) && sessions.some((session) => session.deviceId === token.deviceId && session.platform === token.platform)));
 }
 
 async function sendFirebase(token: StoredToken, payload: PushPayload): Promise<'ok' | 'gone' | 'failed'> {
