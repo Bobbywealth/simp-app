@@ -58,12 +58,12 @@ export default function Signup() {
     setSubmitting(true);
     void track('signup_started');
     try {
-      await signup(data);
+      const result = await signup(data);
       const meData = await me();
       setUser(meData);
       haptics.success();
       void track('signup_completed');
-      navigate('/verify-email-pending', { replace: true });
+      navigate('/verify-email-pending', { replace: true, state: { verificationEmailSent: result.verificationEmailSent } });
     } catch (e) {
       haptics.heavy();
       const err = e as Error & { fieldErrors?: Record<string, string[]>; code?: string };
