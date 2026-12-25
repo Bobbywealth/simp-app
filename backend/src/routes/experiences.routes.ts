@@ -4,10 +4,12 @@ import type { NotificationType } from '@prisma/client';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, requireRole, type AuthedRequest } from '../middleware/auth.js';
+import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
+import { eligibleMemberWhere, eligibleMemberIds, counterpartEligible, requireEligiblePair, assertMemberEligibility, type MemberContext } from '../services/member-eligibility.service.js';
 import { AppError } from '../utils/errors.js';
 import { notify } from '../services/notification.service.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
-import { discoveryAudience, isDemoAccount, isSimulatedHost, sameDemoAudience } from '../utils/demo-accounts.js';
+import { isDemoAccount, isSimulatedHost, sameDemoAudience } from '../utils/demo-accounts.js';
 
 export const experiencesRouter = Router();
 
@@ -80,7 +82,7 @@ async function getHostedExperience(experienceId: string, userId: string) {
 // Browse user-hosted experiences
 // ---------------------------------------------------------------------------
 
-experiencesRouter.get('/experiences', requireAuth, async (req: AuthedRequest, res, next) => {
+experiencesRouter.get('/experiences', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const input = z
       .object({
@@ -91,7 +93,6 @@ experiencesRouter.get('/experiences', requireAuth, async (req: AuthedRequest, re
       })
       .parse(req.query);
     const me = req.userId!;
-    const viewer = await prisma.user.findUnique({ where: { id: me }, select: { email: true } });
     // Exclude hosts with a block relationship in either direction.
     const blockedIds = await prisma.block.findMany({
       where: { OR: [{ blockerId: me }, { blockedId: me }] },
@@ -107,7 +108,7 @@ experiencesRouter.get('/experiences', requireAuth, async (req: AuthedRequest, re
         status: 'OPEN',
         isActive: true,
         // Test accounts see only sample plans; real members never see them.
-        host: { AND: [{ status: 'ACTIVE' }, discoveryAudience(viewer?.email ?? '')] },
+        host: eligibleMemberWhere(memberContext(req), memberContext(req).email),
         startsAt: { gt: new Date() },
         hostId: { not: me, ...(excludedHostIds.size ? { notIn: [...excludedHostIds] } : {}) },
         ...(input.city ? { city: { equals: input.city, mode: 'insensitive' } } : {}),
@@ -121,7 +122,8 @@ experiencesRouter.get('/experiences', requireAuth, async (req: AuthedRequest, re
     const hasMore = rows.length > input.limit;
     const page = hasMore ? rows.slice(0, input.limit) : rows;
     const counts = await approvedCountsByExperience(page.map((r) => r.id));
-    const experiences = page.map(({ host, ...r }) => ({
+    const eligible = await eligibleMemberIds(page.map((r) => r.hostId), memberContext(req), memberContext(req).email);
+    const experiences = page.filter((r) => eligible.has(r.hostId)).map(({ host, ...r }) => ({
       ...r,
       venue: null,
       logistics: null,
@@ -131,7 +133,7 @@ experiencesRouter.get('/experiences', requireAuth, async (req: AuthedRequest, re
     }));
     res.json({
       experiences,
-      nextCursor: hasMore ? experiences.at(-1)?.id ?? null : null,
+      nextCursor: hasMore ? page.at(-1)?.id ?? null : null,
       hasMore,
     });
   } catch (error) {
@@ -147,6 +149,19 @@ experiencesRouter.get('/experiences/mine', requireAuth, async (req: AuthedReques
   try {
     const input = z.object({ role: z.enum(['hosted', 'joined']).default('hosted') }).parse(req.query);
     const me = req.userId!;
+    let context: MemberContext;
+    try { context = await assertMemberEligibility(me); }
+    catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      // Existing owned/participating plan IDs remain available for cancel
+      // or withdrawal, without exposing host cards or private logistics.
+      const rows = await prisma.experience.findMany({
+        where: input.role === 'hosted' ? { hostId: me } : { requests: { some: { requesterId: me, status: { in: ['PENDING','APPROVED'] } } } },
+        select: { id: true, title: true, category: true, city: true, startsAt: true, status: true, isActive: true },
+        orderBy: { createdAt: 'desc' }, take: 100,
+      });
+      return res.json({ experiences: rows, safetyOnly: true });
+    }
     const rows =
       input.role === 'hosted'
         ? await prisma.experience.findMany({
@@ -155,13 +170,15 @@ experiencesRouter.get('/experiences/mine', requireAuth, async (req: AuthedReques
             orderBy: { createdAt: 'desc' },
           })
         : await prisma.experience.findMany({
-            where: { requests: { some: { requesterId: me, status: 'APPROVED' } } },
+            where: { requests: { some: { requesterId: me, status: 'APPROVED' } }, host: eligibleMemberWhere(context, context.email) },
             include: { host: { select: hostSelect } },
             orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
           });
-    const counts = await approvedCountsByExperience(rows.map((r) => r.id));
+    const eligible = await eligibleMemberIds(rows.map((r) => r.hostId), context, context.email);
+    const visible = rows.filter((r) => r.hostId === me || eligible.has(r.hostId));
+    const counts = await approvedCountsByExperience(visible.map((r) => r.id));
     res.json({
-      experiences: rows.map((r) => ({
+      experiences: visible.map((r) => ({
         ...r,
         host: shapeHost(r.host),
         approvedCount: counts.get(r.id) ?? 0,
@@ -190,7 +207,7 @@ const createExperienceSchema = z.object({
   logistics: z.string().trim().max(2000).optional(),
 });
 
-experiencesRouter.post('/experiences', requireAuth, async (req: AuthedRequest, res, next) => {
+experiencesRouter.post('/experiences', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const input = createExperienceSchema.parse(req.body);
     const startsAt = new Date(input.startsAt);
@@ -249,7 +266,7 @@ export function seeAgainWindow(startsAtValue: Date | null, now = new Date(), ski
 }
 
 /** Host + approved guests of an experience, excluding blocked/inactive accounts, as seen by `me`. */
-async function loadPlanPeople(experience: { id: string; hostId: string }, me: string) {
+async function loadPlanPeople(experience: { id: string; hostId: string }, me: string, context: MemberContext) {
   const approved = await prisma.experienceRequest.findMany({
     where: { experienceId: experience.id, status: 'APPROVED' },
     select: { requesterId: true },
@@ -258,7 +275,7 @@ async function loadPlanPeople(experience: { id: string; hostId: string }, me: st
   if (ids.length === 0) return [];
   const [users, blocks, matches] = await Promise.all([
     prisma.user.findMany({
-      where: { id: { in: ids }, status: 'ACTIVE' },
+      where: { id: { in: ids }, ...eligibleMemberWhere(context, context.email) },
       select: hostSelect,
     }),
     prisma.block.findMany({
@@ -272,8 +289,9 @@ async function loadPlanPeople(experience: { id: string; hostId: string }, me: st
   ]);
   const blockedIds = new Set(blocks.map((b) => (b.blockerId === me ? b.blockedId : b.blockerId)));
   const matchByUser = new Map(matches.map((m) => [m.userAId === me ? m.userBId : m.userAId, m]));
+  const eligible = await eligibleMemberIds(ids, context, context.email);
   return users
-    .filter((u) => !blockedIds.has(u.id))
+    .filter((u) => eligible.has(u.id) && !blockedIds.has(u.id))
     .map((u) => {
       const m = matchByUser.get(u.id);
       return {
@@ -290,7 +308,7 @@ async function loadPlanPeople(experience: { id: string; hostId: string }, me: st
 // Experience detail
 // ---------------------------------------------------------------------------
 
-experiencesRouter.get('/experiences/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+experiencesRouter.get('/experiences/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const id = z.string().min(1).parse(req.params.id);
     const me = req.userId!;
@@ -302,7 +320,7 @@ experiencesRouter.get('/experiences/:id', requireAuth, async (req: AuthedRequest
       throw new AppError('experience_not_found', 404, 'Experience not found.');
     }
     const viewer = await prisma.user.findUnique({ where: { id: me }, select: { email: true } });
-    if (!sameDemoAudience(viewer?.email, experience.host.email)) {
+    if (!sameDemoAudience(viewer?.email, experience.host.email) || (experience.hostId !== me && !(await counterpartEligible(experience.hostId, memberContext(req))))) {
       throw new AppError('experience_not_found', 404, 'Experience not found.');
     }
     const block = await prisma.block.findFirst({
@@ -329,7 +347,7 @@ experiencesRouter.get('/experiences/:id', requireAuth, async (req: AuthedRequest
     } = null;
     if (isParticipant && experience.status !== 'CANCELLED') {
       const [people, mine] = await Promise.all([
-        loadPlanPeople(experience, me),
+        loadPlanPeople(experience, me, memberContext(req)),
         prisma.experienceSeeAgain.findMany({
           where: { experienceId: id, fromUserId: me },
           select: { toUserId: true },
@@ -369,7 +387,7 @@ const updateExperienceSchema = z
   })
   .refine((d) => Object.keys(d).length > 0, { message: 'Provide at least one field to update.' });
 
-experiencesRouter.patch('/experiences/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+experiencesRouter.patch('/experiences/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const id = z.string().min(1).parse(req.params.id);
     const input = updateExperienceSchema.parse(req.body);
@@ -474,7 +492,7 @@ const joinRequestSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
-experiencesRouter.post('/experiences/:id/requests', requireAuth, async (req: AuthedRequest, res, next) => {
+experiencesRouter.post('/experiences/:id/requests', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const id = z.string().min(1).parse(req.params.id);
     const input = joinRequestSchema.parse(req.body);
@@ -488,13 +506,13 @@ experiencesRouter.post('/experiences/:id/requests', requireAuth, async (req: Aut
       prisma.user.findUnique({ where: { id: me }, select: { email: true } }),
       prisma.user.findUnique({ where: { id: experience.hostId }, select: { email: true } }),
     ]);
-    if (!sameDemoAudience(viewer?.email, hostUser?.email)) {
+    if (!sameDemoAudience(viewer?.email, hostUser?.email) || !(await counterpartEligible(experience.hostId, memberContext(req)))) {
       throw new AppError('experience_not_found', 404, 'Experience not found.');
     }
     if (experience.hostId === me) {
       throw new AppError('cannot_request_own', 403, 'You cannot request to join your own experience.');
     }
-    if (experience.status !== 'OPEN') {
+    if (experience.status !== 'OPEN' || !experience.isActive) {
       throw new AppError('experience_not_open', 400, 'This experience is not accepting requests.');
     }
     if (!experience.startsAt || experience.startsAt <= new Date()) {
@@ -661,12 +679,12 @@ experiencesRouter.delete('/experiences/:id/requests/mine', requireAuth, async (r
 // List join requests (host only)
 // ---------------------------------------------------------------------------
 
-experiencesRouter.get('/experiences/:id/requests', requireAuth, async (req: AuthedRequest, res, next) => {
+experiencesRouter.get('/experiences/:id/requests', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const id = z.string().min(1).parse(req.params.id);
     const experience = await getHostedExperience(id, req.userId!);
     const rows = await prisma.experienceRequest.findMany({
-      where: { experienceId: experience.id },
+      where: { experienceId: experience.id, requester: eligibleMemberWhere(memberContext(req), memberContext(req).email) },
       orderBy: { createdAt: 'desc' },
       include: {
         requester: {
@@ -678,8 +696,9 @@ experiencesRouter.get('/experiences/:id/requests', requireAuth, async (req: Auth
         },
       },
     });
+    const eligible = await eligibleMemberIds(rows.map((r) => r.requesterId), memberContext(req), memberContext(req).email);
     res.json({
-      requests: rows.map((r) => ({
+      requests: rows.filter((r) => eligible.has(r.requesterId)).map((r) => ({
         id: r.id,
         note: r.note,
         status: r.status,
@@ -703,7 +722,7 @@ experiencesRouter.get('/experiences/:id/requests', requireAuth, async (req: Auth
 
 experiencesRouter.post(
   '/experiences/:id/requests/:requestId/approve',
-  requireAuth,
+  requireAuth, requireMemberEligibility,
   async (req: AuthedRequest, res, next) => {
     try {
       const experienceId = z.string().min(1).parse(req.params.id);
@@ -727,6 +746,9 @@ experiencesRouter.post(
         if (joinRequest.experience.hostId !== me) {
           throw new AppError('not_host', 403, 'Only the host can approve requests.');
         }
+        await requireEligiblePair(me, joinRequest.requesterId, tx);
+        const blocked = await tx.block.findFirst({ where: { OR: [{ blockerId: me, blockedId: joinRequest.requesterId }, { blockerId: joinRequest.requesterId, blockedId: me }] } });
+        if (blocked) throw new AppError('blocked', 403, 'This request is unavailable.');
         if (joinRequest.status !== 'PENDING') {
           throw new AppError('request_not_pending', 400, 'Only pending requests can be approved.');
         }
@@ -984,6 +1006,7 @@ experiencesRouter.post(
           isActive: z.boolean().default(false),
         })
         .parse(req.body);
+      if (input.isActive) await assertMemberEligibility(req.userId!);
       const experience = await prisma.experience.create({
         data: {
           ...input,
@@ -1005,7 +1028,7 @@ experiencesRouter.post(
 
 const seeAgainSchema = z.object({ userId: z.string().min(1), again: z.boolean() });
 
-experiencesRouter.post('/experiences/:id/see-again', requireAuth, async (req: AuthedRequest, res, next) => {
+experiencesRouter.post('/experiences/:id/see-again', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const experienceId = z.string().min(1).parse(req.params.id);
     const me = req.userId!;
@@ -1020,7 +1043,7 @@ experiencesRouter.post('/experiences/:id/see-again', requireAuth, async (req: Au
       prisma.user.findUnique({ where: { id: me }, select: { email: true } }),
       prisma.user.findUnique({ where: { id: experience.hostId }, select: { email: true } }),
     ]);
-    if (!sameDemoAudience(viewerUser?.email, hostUser?.email)) {
+    if (!sameDemoAudience(viewerUser?.email, hostUser?.email) || (experience.hostId !== me && !(await counterpartEligible(experience.hostId, memberContext(req))))) {
       throw new AppError('experience_not_found', 404, 'Experience not found.');
     }
     const simulatedHost = isSimulatedHost(hostUser?.email);
@@ -1029,7 +1052,7 @@ experiencesRouter.post('/experiences/:id/see-again', requireAuth, async (req: Au
     }
 
     // Both people must have actually been part of this plan (host or approved guest), and not be blocked.
-    const people = await loadPlanPeople(experience, me);
+    const people = await loadPlanPeople(experience, me, memberContext(req));
     const iAmParticipant =
       experience.hostId === me ||
       !!(await prisma.experienceRequest.findFirst({

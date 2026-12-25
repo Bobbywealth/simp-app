@@ -3,8 +3,9 @@ import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
-import { requireAuth, requireVerifiedEmail, type AuthedRequest } from '../middleware/auth.js';
-import { requireLegalCompliance } from '../middleware/legal.js';
+import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
+import { eligibleMemberWhere, eligibleMemberIds, counterpartEligible, type MemberContext } from '../services/member-eligibility.service.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 import { AppError } from '../utils/errors.js';
 import { getProfileCompletion } from '../services/profile-completion.service.js';
@@ -36,7 +37,18 @@ async function blockedUserIds(userId: string) {
   return blocks.map((item) => (item.blockerId === userId ? item.blockedId : item.blockerId));
 }
 
-liveRouter.get('/live/streams', requireAuth, async (req: AuthedRequest, res, next) => {
+async function requireLiveViewer(streamId: string, userId: string, context: MemberContext) {
+  const stream = await prisma.liveStream.findFirst({ where: { id: streamId, status: 'LIVE', broadcaster: eligibleMemberWhere(context, context.email) } });
+  if (!stream || !(await counterpartEligible(stream.broadcasterId, context))) throw new AppError('stream_not_found',404,'Stream not found.');
+  const [blocked, moderation] = await Promise.all([
+    prisma.block.findFirst({ where: { OR: [{ blockerId: userId, blockedId: stream.broadcasterId }, { blockerId: stream.broadcasterId, blockedId: userId }] } }),
+    prisma.liveModeration.findUnique({ where: { streamId_userId: { streamId, userId } } }),
+  ]);
+  if (blocked || moderation?.removedAt) throw new AppError('stream_unavailable',403,'Stream not available.');
+  return stream;
+}
+
+liveRouter.get('/live/streams', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit ?? '20'), 10) || 20));
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
@@ -45,7 +57,7 @@ liveRouter.get('/live/streams', requireAuth, async (req: AuthedRequest, res, nex
       where: {
         status: 'LIVE',
         broadcasterId: { notIn: blockedIds },
-        broadcaster: { status: 'ACTIVE' },
+        broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email),
         reports: {
           none: {
             reporterId: req.userId!,
@@ -67,7 +79,10 @@ liveRouter.get('/live/streams', requireAuth, async (req: AuthedRequest, res, nex
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
     const hasMore = rows.length > limit;
-    const streams = (hasMore ? rows.slice(0, limit) : rows).flatMap((stream) => {
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const eligible = await eligibleMemberIds(page.map((r) => r.broadcasterId), memberContext(req), memberContext(req).email);
+    const streams = page.flatMap((stream) => {
+      if (!eligible.has(stream.broadcasterId)) return [];
       const profile = stream.broadcaster.profile;
       if (!profile) return [];
       return [
@@ -89,13 +104,13 @@ liveRouter.get('/live/streams', requireAuth, async (req: AuthedRequest, res, nex
         },
       ];
     });
-    res.json({ streams, nextCursor: hasMore ? streams.at(-1)?.id ?? null : null, hasMore });
+    res.json({ streams, nextCursor: hasMore ? page.at(-1)?.id ?? null : null, hasMore });
   } catch (error) {
     next(error);
   }
 });
 
-liveRouter.get('/live/streams/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+liveRouter.get('/live/streams/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const blockedIds = await blockedUserIds(req.userId!);
     const stream = await prisma.liveStream.findFirst({
@@ -103,13 +118,13 @@ liveRouter.get('/live/streams/:id', requireAuth, async (req: AuthedRequest, res,
         id: req.params.id,
         status: 'LIVE',
         broadcasterId: { notIn: blockedIds },
-        broadcaster: { status: 'ACTIVE' },
+        broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email),
       },
       include: {
         broadcaster: { select: { id: true, profile: true, photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } } } },
       },
     });
-    if (!stream?.broadcaster.profile) throw new AppError('stream_not_found', 404, 'Stream not found.');
+    if (!stream?.broadcaster.profile || !(await counterpartEligible(stream.broadcasterId, memberContext(req)))) throw new AppError('stream_not_found', 404, 'Stream not found.');
     res.json({
       id: stream.id,
       title: stream.title,
@@ -130,9 +145,7 @@ liveRouter.get('/live/streams/:id', requireAuth, async (req: AuthedRequest, res,
 
 liveRouter.post(
   '/live/streams',
-  requireAuth,
-  requireVerifiedEmail,
-  requireLegalCompliance,
+  requireAuth, requireMemberEligibility,
   async (req: AuthedRequest, res, next) => {
     try {
       const userId = req.userId!;
@@ -187,7 +200,7 @@ liveRouter.post(
  * and expires in 4h. The frontend calls this right before
  * `Room.connect(url, token)`.
  */
-liveRouter.post("/live/token", requireAuth, async (req: AuthedRequest, res, next) => {
+liveRouter.post("/live/token", requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const input = z
       .object({
@@ -197,10 +210,10 @@ liveRouter.post("/live/token", requireAuth, async (req: AuthedRequest, res, next
       .parse(req.body ?? {});
     const userId = req.userId!;
     const stream = await prisma.liveStream.findFirst({
-      where: { id: input.streamId, status: "LIVE" },
+      where: { id: input.streamId, status: "LIVE", broadcaster: eligibleMemberWhere(memberContext(req), memberContext(req).email) },
       include: { broadcaster: { select: { id: true, profile: { select: { displayName: true } } } } },
     });
-    if (!stream) throw new AppError("stream_not_live", 404, "Stream is not live.");
+    if (!stream || !(await counterpartEligible(stream.broadcasterId, memberContext(req)))) throw new AppError("stream_not_live", 404, "Stream is not live.");
     let isBroadcaster = Boolean(input.isBroadcaster);
     if (isBroadcaster && stream.broadcasterId !== userId) {
       throw new AppError("not_broadcaster", 403, "Only the broadcaster can publish.");
@@ -217,9 +230,11 @@ liveRouter.post("/live/token", requireAuth, async (req: AuthedRequest, res, next
           ],
         },
       });
-      if (blocks) throw new AppError("stream_unavailable", 403, "Stream not available.");
+      const moderation = await prisma.liveModeration.findUnique({ where: { streamId_userId: { streamId: stream.id, userId } } });
+      if (blocks || moderation?.removedAt) throw new AppError("stream_unavailable", 403, "Stream not available.");
     }
-    const displayName = stream.broadcaster.profile?.displayName ?? "SIMP member";
+    const viewerProfile = await prisma.profile.findUnique({ where: { userId }, select: { displayName: true } });
+    const displayName = viewerProfile?.displayName ?? "SIMP member";
     const { token, url } = await issueLiveToken({
       userId,
       roomName: input.streamId,
@@ -259,10 +274,11 @@ liveRouter.post('/live/streams/:id/end', requireAuth, async (req: AuthedRequest,
   }
 });
 
-liveRouter.get('/live/streams/:id/chat', requireAuth, async (req: AuthedRequest, res, next) => {
+liveRouter.get('/live/streams/:id/chat', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit ?? '50'), 10) || 50));
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    await requireLiveViewer(req.params.id!, req.userId!, memberContext(req));
     const blockedIds = await blockedUserIds(req.userId!);
     const rows = await prisma.liveChatMessage.findMany({
       where: { streamId: req.params.id!, deletedAt: null, senderId: { notIn: blockedIds } },
@@ -273,8 +289,9 @@ liveRouter.get('/live/streams/:id/chat', requireAuth, async (req: AuthedRequest,
     });
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
+    const eligible = await eligibleMemberIds(page.map((m) => m.senderId), memberContext(req), memberContext(req).email);
     res.json({
-      messages: [...page].reverse().map((message) => ({
+      messages: [...page].filter((message) => eligible.has(message.senderId)).reverse().map((message) => ({
         id: message.id,
         body: message.body,
         senderId: message.senderId,
@@ -289,9 +306,10 @@ liveRouter.get('/live/streams/:id/chat', requireAuth, async (req: AuthedRequest,
   }
 });
 
-liveRouter.post('/live/streams/:id/heart', requireAuth, async (req: AuthedRequest, res, next) => {
+liveRouter.post('/live/streams/:id/heart', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const streamId = req.params.id!;
+    await requireLiveViewer(streamId, req.userId!, memberContext(req));
     const recent = await prisma.liveReaction.count({
       where: { streamId, userId: req.userId!, createdAt: { gte: new Date(Date.now() - 10_000) } },
     });

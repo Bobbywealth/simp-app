@@ -4,10 +4,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { requireEligiblePair, assertMemberEligibility, isAdultBirthDate } from '../services/member-eligibility.service.js';
 import { AppError } from '../utils/errors.js';
 import { sanitizeBio, sanitizeDisplayName, sanitizeText } from '../utils/sanitize.js';
 import { cloudinaryThumbnailUrl } from '../services/cloudinary.service.js';
 import { getProfileCompletion } from '../services/profile-completion.service.js';
+import { sameDemoAudience } from '../utils/demo-accounts.js';
 
 export const usersRouter = Router();
 
@@ -81,12 +83,11 @@ function adultBirthDate(value: string): Date {
     throw new AppError('invalid_birth_date', 400, 'Enter a valid birth date.');
   }
   const today = new Date();
-  const cutoff = new Date(Date.UTC(today.getUTCFullYear() - 18, today.getUTCMonth(), today.getUTCDate()));
   const oldest = new Date(Date.UTC(today.getUTCFullYear() - 100, today.getUTCMonth(), today.getUTCDate()));
-  if (parsed > cutoff) {
+  if (parsed < oldest) throw new AppError('invalid_birth_date', 400, 'Enter a valid birth date.');
+  if (!isAdultBirthDate(parsed, today)) {
     throw new AppError('age_requirement_not_met', 403, 'You must be at least 18 to use SIMP.');
   }
-  if (parsed < oldest) throw new AppError('invalid_birth_date', 400, 'Enter a valid birth date.');
   return parsed;
 }
 
@@ -255,6 +256,39 @@ usersRouter.get('/me/profile/completion', requireAuth, async (req: AuthedRequest
   }
 });
 
+// Safe explicit recovery check: no retry of the original member action.
+usersRouter.get('/me/member-eligibility', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    await assertMemberEligibility(req.userId!);
+    res.json({ eligible: true });
+  } catch (error) {
+    if (error instanceof AppError) return res.json({ eligible: false, reason: error.code, message: error.message, ...error.details });
+    next(error);
+  }
+});
+
+// Existing contact identifiers only, so report/block/unmatch remain usable
+// without member eligibility. No photos, age, chat history or profile details.
+usersRouter.get('/me/safety-contacts', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const me = await prisma.user.findUnique({ where: { id: req.userId! }, select: { email: true } });
+    const rows = await prisma.match.findMany({
+      where: { OR: [{ userAId: req.userId! }, { userBId: req.userId! }] },
+      select: { id: true, isActive: true, userAId: true,
+        userA: { select: { id: true, email: true, profile: { select: { displayName: true } } } },
+        userB: { select: { id: true, email: true, profile: { select: { displayName: true } } } },
+      },
+      orderBy: { createdAt: 'desc' }, take: 100,
+    });
+    const contacts = rows.flatMap(row => {
+      const other = row.userAId === req.userId ? row.userB : row.userA;
+      if (!me || !sameDemoAudience(me.email, other.email)) return [];
+      return [{ userId: other.id, displayName: other.profile?.displayName ?? 'SIMP member', matchId: row.id, isActive: row.isActive }];
+    });
+    res.json({ contacts });
+  } catch (error) { next(error); }
+});
+
 usersRouter.get('/me/onboarding', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const user = await prisma.user.findUnique({
@@ -330,26 +364,17 @@ usersRouter.patch('/me/onboarding', requireAuth, async (req: AuthedRequest, res,
 usersRouter.post('/me/onboarding/complete', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const userId = req.userId!;
-    const [user, completion, currentDocs, acceptances] = await Promise.all([
-      prisma.user.findUnique({ where: { id: userId }, select: { emailVerified: true } }),
-      getProfileCompletion(userId),
-      prisma.tosVersion.findMany({
-        where: { type: { in: ['tos', 'privacy'] } },
-        orderBy: { effectiveAt: 'desc' },
-        distinct: ['type'],
-      }),
-      prisma.tosAcceptance.findMany({ where: { userId }, select: { tosVersionId: true } }),
-    ]);
-    const accepted = new Set(acceptances.map((item) => item.tosVersionId));
-    const missing = [
-      ...(!user?.emailVerified ? ['emailVerification'] : []),
-      ...completion.missing,
-      ...currentDocs.filter((doc) => !accepted.has(doc.id)).map((doc) => doc.type),
-    ];
-    if (missing.length) {
-      throw new AppError('onboarding_incomplete', 409, 'Finish each onboarding step first.', {
-        details: { missing },
-      });
+    await getProfileCompletion(userId);
+    try {
+      await assertMemberEligibility(userId);
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'photo_review_pending') {
+        // The person has completed onboarding; approved public photo remains
+        // required for every member-facing feature until moderation finishes.
+      } else if (error instanceof AppError) {
+        const missing = error.details?.missing ?? [error.code === 'email_verification_required' ? 'emailVerification' : error.code === 'adult_profile_required' ? 'birthDate' : error.code === 'profile_required' ? 'profile' : error.code];
+        throw new AppError('onboarding_incomplete', 409, 'Finish each onboarding step first.', { details: { missing } });
+      } else throw error;
     }
     await prisma.user.update({
       where: { id: userId },
@@ -569,6 +594,7 @@ usersRouter.get('/:id', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const targetId = req.params.id!;
     if (targetId !== req.userId) {
+      await requireEligiblePair(req.userId!, targetId);
       const [match, block] = await Promise.all([
         prisma.match.findFirst({
           where: {

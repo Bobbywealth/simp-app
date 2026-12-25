@@ -1,9 +1,11 @@
-import { discoveryAudience, isDemoAccount } from '../utils/demo-accounts.js';
+import { isDemoAccount } from '../utils/demo-accounts.js';
 import type { Gender, LookingFor, Prisma } from '@prisma/client';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { Router } from 'express';
 import { prisma } from '../config/db.js';
-import { requireAuth, requireVerifiedEmail, type AuthedRequest } from '../middleware/auth.js';
+import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
+import { eligibleMemberWhere, eligibleMemberIds } from '../services/member-eligibility.service.js';
 import { AppError } from '../utils/errors.js';
 import { cloudinaryThumbnailUrl } from '../services/cloudinary.service.js';
 import { getProfileCompletion } from '../services/profile-completion.service.js';
@@ -43,7 +45,7 @@ function distanceKm(aLat: number, aLng: number, bLat: number, bLng: number) {
 
 discoveryRouter.get(
   '/discovery',
-  requireAuth,
+  requireAuth, requireMemberEligibility,
   async (req: AuthedRequest, res, next) => {
     try {
       const userId = req.userId!;
@@ -91,7 +93,7 @@ discoveryRouter.get(
       }
 
       const where: Prisma.UserWhereInput = {
-        ...discoveryAudience(me.email),
+        AND: [eligibleMemberWhere(memberContext(req), me.email)],
         id: { notIn: [...excluded] },
         status: 'ACTIVE',
         profile: {
@@ -129,7 +131,8 @@ discoveryRouter.get(
 
       const candidateSlugs = new Set(preferences.interestSlugs);
       const maxDist = preferences.maxDistanceKm ?? 100;
-      const withDistance = raw
+      const eligible = await eligibleMemberIds(raw.map((item) => item.id), memberContext(req), me.email);
+      const withDistance = raw.filter((item) => eligible.has(item.id))
         .map((candidate) => {
           const mine = preferences;
           const theirs = candidate.discoveryPreference;
@@ -225,7 +228,7 @@ discoveryRouter.get(
 
 discoveryRouter.get(
   '/explore',
-  requireAuth,
+  requireAuth, requireMemberEligibility,
   async (req: AuthedRequest, res, next) => {
     try {
       const userId = req.userId!;
@@ -252,7 +255,7 @@ discoveryRouter.get(
       }
 
       const where: Prisma.UserWhereInput = {
-        ...discoveryAudience(me.email),
+        AND: [eligibleMemberWhere(memberContext(req), me.email)],
         id: { notIn: [...excluded] },
         status: 'ACTIVE',
         profile: {
@@ -280,7 +283,8 @@ discoveryRouter.get(
       const hasMore = raw.length > limit;
       const page = hasMore ? raw.slice(0, limit) : raw;
 
-      const profiles = page.map((candidate) => {
+      const eligible = await eligibleMemberIds(page.map((item) => item.id), memberContext(req), me.email);
+      const profiles = page.filter((candidate) => eligible.has(candidate.id)).map((candidate) => {
         if (!candidate.profile) return null;
         return {
           profileId: candidate.profile.id,

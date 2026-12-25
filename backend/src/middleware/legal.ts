@@ -1,6 +1,7 @@
 import type { Response, NextFunction } from 'express';
 import { prisma } from '../config/db.js';
 import type { AuthedRequest } from './auth.js';
+import { currentLegalContext } from '../services/member-eligibility.service.js';
 
 /**
  * requireLegalCompliance
@@ -27,35 +28,15 @@ export async function requireLegalCompliance(
   try {
     const userId = req.userId!;
 
-    const [user, currentTos, currentPrivacy, latestTosAccept, latestPrivacyAccept] =
-      await Promise.all([
-        prisma.user.findUnique({
-          where: { id: userId },
-          select: { ageConfirmedAt: true },
-        }),
-        prisma.tosVersion.findFirst({
-          where: { type: 'tos' },
-          orderBy: { effectiveAt: 'desc' },
-        }),
-        prisma.tosVersion.findFirst({
-          where: { type: 'privacy' },
-          orderBy: { effectiveAt: 'desc' },
-        }),
-        prisma.tosAcceptance.findFirst({
-          where: { userId, type: 'tos' },
-          orderBy: { acceptedAt: 'desc' },
-        }),
-        prisma.tosAcceptance.findFirst({
-          where: { userId, type: 'privacy' },
-          orderBy: { acceptedAt: 'desc' },
-        }),
-      ]);
-
+    const { tos: currentTos, privacy: currentPrivacy } = await currentLegalContext();
+    const [user, accepted] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { ageConfirmedAt: true } }),
+      prisma.tosAcceptance.findMany({ where: { userId }, select: { tosVersionId: true, type: true, version: true } }),
+    ]);
     const missing: string[] = [];
     if (!user?.ageConfirmedAt) missing.push('age');
-    if (!currentTos || latestTosAccept?.version !== currentTos.version) missing.push('tos');
-    if (!currentPrivacy || latestPrivacyAccept?.version !== currentPrivacy.version)
-      missing.push('privacy');
+    if (!currentTos || !accepted.some(a => a.tosVersionId === currentTos.id && a.type === 'tos' && a.version === currentTos.version)) missing.push('tos');
+    if (!currentPrivacy || !accepted.some(a => a.tosVersionId === currentPrivacy.id && a.type === 'privacy' && a.version === currentPrivacy.version)) missing.push('privacy');
 
     if (missing.length > 0) {
       res.status(451).json({

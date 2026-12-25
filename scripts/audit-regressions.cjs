@@ -404,6 +404,33 @@ test("display names strip markup", () =>
     "Kenji",
   ));
 const errors = source("backend/src/utils/errors.ts");
+const testLegalDocs = {
+  tos: { id: "terms-v1", type: "tos", version: "1" },
+  privacy: { id: "privacy-v1", type: "privacy", version: "1" },
+};
+const testTosVersion = { findFirst: async ({ where }) => testLegalDocs[where.type] ?? null };
+function eligibleFixtureMember(id, email = id + "@example.invalid", overrides = {}) {
+  return {
+    id, email, status: "ACTIVE", emailVerified: true, deletedAt: null,
+    ageConfirmedAt: new Date("2020-01-01"),
+    profile: { displayName: "Adult member", birthDate: new Date("1990-01-01"), bio: "Here is a complete synthetic profile.", city: "Newark", profileCompletedAt: new Date("2020-01-01") },
+    tosAcceptances: Object.values(testLegalDocs).map((doc) => ({ tosVersionId: doc.id, type: doc.type, version: doc.version })),
+    photos: [], _count: { photos: 1, prompts: 1, interests: 3 },
+    ...overrides,
+  };
+}
+function memberEligibilityModules(prisma) {
+  const service = source("backend/src/services/member-eligibility.service.ts", {
+    "../config/db.js": { prisma }, "../utils/errors.js": errors,
+    "../utils/demo-accounts.js": source("backend/src/utils/demo-accounts.ts"),
+    "./photo-visibility.js": publicPhotoPolicy,
+  });
+  const middleware = source("backend/src/middleware/member-eligibility.ts", {
+    "../services/member-eligibility.service.js": service, "../utils/errors.js": errors,
+  });
+  return { service, middleware };
+}
+
 function messagingFixture(overrides = {}) {
   const match = {
     id: "m1",
@@ -422,6 +449,11 @@ function messagingFixture(overrides = {}) {
     ...overrides.state,
   };
   const tx = {
+    tosVersion: testTosVersion,
+    user: {
+      findUnique: async ({ where }) => eligibleFixtureMember(where.id, undefined, overrides.actor ?? {}),
+      findMany: async ({ where }) => where.id.in.map((id) => eligibleFixtureMember(id, undefined, overrides.recipient ?? {})),
+    },
     conversation: {
       findUnique: async () => (overrides.missing ? null : conversation),
       update: async () => ({}),
@@ -456,6 +488,7 @@ function messagingFixture(overrides = {}) {
     "../sockets/realtime.js": { getRealtimeServer: () => io },
     "../utils/errors.js": errors,
     "../utils/sanitize.js": { sanitizeMessage },
+    "./member-eligibility.service.js": memberEligibilityModules(tx).service,
     "./notification.service.js": {
       createNotification: async () => ({ id: "n1" }),
       dispatchNotification: async () => {
@@ -471,6 +504,10 @@ test("conversation access rejects non-members", async () => {
     f.service.authorizeConversation(f.tx, "c1", "stranger"),
     (e) => e.status === 403,
   );
+});
+test("conversation access rejects a recipient with missing current legal consent", async () => {
+  const f = messagingFixture({ recipient: { tosAcceptances: [] } });
+  await assert.rejects(f.service.authorizeConversation(f.tx, "c1", "u1"), (e) => e.code === "recipient_unavailable");
 });
 test("conversation access rejects inactive matches", async () => {
   const f = messagingFixture({ match: { isActive: false } });
@@ -592,7 +629,7 @@ function experiencesFixture(overrides = {}) {
   const state = { created: [], listQuery: null, detailQuery: null, planUsersQuery: null, matchesCreated: [], seeAgain: [], planMessages: [] };
   const host = {
     id: "host1",
-    email: overrides.hostEmail,
+    email: overrides.hostEmail ?? "host1@example.invalid",
     profile: { displayName: "Host", birthDate: new Date("1990-01-01") },
     photos: [],
   };
@@ -610,12 +647,20 @@ function experiencesFixture(overrides = {}) {
     ...overrides.experience,
   };
   const prisma = {
+    tosVersion: testTosVersion,
     user: {
-      findUnique: async ({ where }) => ({
-        ...(overrides.user ?? { status: "ACTIVE", emailVerified: true }),
-        email: where?.id === "host1" ? overrides.hostEmail : overrides.viewerEmail,
-      }),
-      findMany: async (query) => { state.planUsersQuery = query; return overrides.planUsers ?? []; },
+      findUnique: async ({ where }) => eligibleFixtureMember(where.id,
+        where.id === "host1" ? host.email : (overrides.viewerEmail ?? "viewer1@example.invalid"),
+        where.id === (overrides.userId ?? "viewer1") ? overrides.user : {}),
+      findMany: async (query) => {
+        if (query.select?._count) {
+          return query.where.id.in.map((id) => eligibleFixtureMember(id,
+            id === "host1" ? host.email : (overrides.viewerEmail ?? "viewer1@example.invalid"),
+            id === "host1" ? overrides.hostEligibility : {}));
+        }
+        state.planUsersQuery = query;
+        return overrides.planUsers ?? [];
+      },
     },
     profile: {
       findMany: async () => [],
@@ -687,6 +732,7 @@ function experiencesFixture(overrides = {}) {
     },
     requireRole: () => (_req, _res, next) => next(),
   };
+  const eligibility = memberEligibilityModules(prisma);
   const { experiencesRouter } = source(
     "backend/src/routes/experiences.routes.ts",
     {
@@ -697,6 +743,8 @@ function experiencesFixture(overrides = {}) {
       "../sockets/realtime.js": { getRealtimeServer: () => null },
       "../utils/demo-accounts.js": source("backend/src/utils/demo-accounts.ts"),
       "../services/photo-visibility.js": publicPhotoPolicy,
+      "../services/member-eligibility.service.js": eligibility.service,
+      "../middleware/member-eligibility.js": eligibility.middleware,
     },
   );
   const app = express();
@@ -758,13 +806,35 @@ test("banned host cannot create experiences", async () => {
     403,
   );
 });
+test("underage actor cannot create or browse experiences", async () => {
+  const user = { profile: { ...eligibleFixtureMember("viewer1").profile, birthDate: new Date() } };
+  const f = experiencesFixture({ user });
+  assert.equal((await request(f.app).post("/experiences").send(validExperience())).status, 403);
+  assert.equal((await request(f.app).get("/experiences")).status, 403);
+  assert.equal(f.state.created.length, 0);
+});
+test("membership requires current legal consent before using experiences", async () => {
+  const f = experiencesFixture({ user: { tosAcceptances: [] } });
+  const r = await request(f.app).get("/experiences");
+  assert.equal(r.status, 451);
+  assert.equal(r.body.error, "legal_compliance_required");
+  assert.deepEqual(r.body.missing, ["tos", "privacy"]);
+  assert.equal(f.state.listQuery, null);
+});
+test("ineligible hosts are removed from browse before serializing", async () => {
+  const f = experiencesFixture({ hostEligibility: { _count: { photos: 0, prompts: 1, interests: 3 } } });
+  const r = await request(f.app).get("/experiences");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.experiences, []);
+});
 test("browse does not expose private venue or logistics", async () => {
   const f = experiencesFixture();
   const r = await request(f.app).get("/experiences");
   assert.equal(r.status, 200);
   assert.equal(r.body.experiences[0].venue, null);
   assert.equal(r.body.experiences[0].logistics, null);
-  assert.deepEqual(f.state.listQuery.where.host.AND[0], { status: "ACTIVE" });
+  assert.equal(f.state.listQuery.where.host.status, "ACTIVE");
+  assert.equal(f.state.listQuery.where.host.emailVerified, true);
 });
 test("experience browse requires approved, public-only host photos", async () => {
   const f = experiencesFixture();
@@ -780,10 +850,10 @@ test("experience detail and participant cards require approved, public-only phot
 test("browse separates real members from sample plans", async () => {
   const real = experiencesFixture({ viewerEmail: "member@example.com" });
   await request(real.app).get("/experiences");
-  assert.deepEqual(real.state.listQuery.where.host.AND[1].NOT.OR[0], { email: { endsWith: "@simp-seed.demo", mode: "insensitive" } });
+  assert.deepEqual(real.state.listQuery.where.host.AND[2].NOT.OR[0], { email: { endsWith: "@simp-seed.demo", mode: "insensitive" } });
   const tester = experiencesFixture({ viewerEmail: "review@sim-p.app" });
   await request(tester.app).get("/experiences");
-  assert.ok(tester.state.listQuery.where.host.AND[1].OR);
+  assert.ok(tester.state.listQuery.where.host.AND[2].OR);
 });
 test("unapproved viewer cannot read exact venue via detail API", async () => {
   const f = experiencesFixture();
@@ -886,17 +956,28 @@ function chatFixture(overrides = {}) {
       findFirst: async () => (overrides.approved ? { id: "r1" } : null),
       findMany: async () => [{ requesterId: "guest1" }, { requesterId: "guest2" }],
     },
-    block: { findMany: async () => overrides.blocks ?? [] },
-    user: { findMany: async (query) => { state.senderQuery = query; return [{ id: "host1", profile: { displayName: "Host" }, photos: [] }, { id: "guest1", profile: { displayName: "Guest" }, photos: [] }]; } },
+    block: { findMany: async () => overrides.blocks ?? [], findFirst: async () => overrides.hostBlocked ? { id: "host-block" } : null },
+    tosVersion: testTosVersion,
+    user: {
+      findUnique: async ({ where }) => eligibleFixtureMember(where.id, undefined, overrides.actor),
+      findMany: async (query) => {
+        if (query.select?._count) return query.where.id.in.map((id) => eligibleFixtureMember(id, undefined, overrides.members?.[id]));
+        state.senderQuery = query;
+        return query.where.id.in.map((id) => ({ id, profile: { displayName: id }, photos: [] }));
+      },
+    },
     planMessage: {
       findMany: async (query) => { state.query = query; return overrides.rows ?? []; },
       create: async ({ data }) => { const m = { id: "pm" + (state.messages.length + 1), createdAt: new Date(), ...data }; state.messages.push(m); return m; },
     },
   };
   const auth = { requireAuth: (req, _res, next) => { req.userId = overrides.userId ?? "guest1"; next(); } };
+  const eligibility = memberEligibilityModules(prisma);
   const { planChatRouter } = source("backend/src/routes/plan-chat.routes.ts", {
     "../config/db.js": { prisma },
     "../services/photo-visibility.js": publicPhotoPolicy,
+    "../services/member-eligibility.service.js": eligibility.service,
+    "../middleware/member-eligibility.js": eligibility.middleware,
     "../middleware/auth.js": auth,
     "../utils/errors.js": errors,
     "../sockets/realtime.js": { getRealtimeServer: () => ({ to: (room) => ({ emit: (event) => state.emitted.push([room, event]) }) }) },
@@ -929,6 +1010,12 @@ test("plan chat sender cards require approved, public-only photos on reads and w
   f.state.senderQuery = null;
   assert.equal((await request(f.app).post("/experiences/exp1/chat").send({ body: "hello" })).status, 201);
   assert.deepEqual(f.state.senderQuery.select.photos.where, expectedPublicPhotoWhere);
+});
+test("ineligible guests cannot read or post a plan chat", async () => {
+  const f = chatFixture({ approved: true, actor: { _count: { photos: 0, prompts: 1, interests: 3 } } });
+  assert.equal((await request(f.app).get("/experiences/exp1/chat")).status, 409);
+  assert.equal((await request(f.app).post("/experiences/exp1/chat").send({ body: "hello" })).status, 409);
+  assert.equal(f.state.messages.length, 0);
 });
 test("plan chat rejects empty and oversize messages", async () => {
   const f = chatFixture({ approved: true });

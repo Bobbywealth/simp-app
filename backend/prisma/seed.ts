@@ -1,5 +1,5 @@
 /**
- * Seed script — populates the live database with 10 realistic test profiles
+ * Local test seed — populates an isolated development database with synthetic test profiles
  * (with deterministic portrait URLs + Hinge-style prompts) so the swipe deck
  * has content.
  *
@@ -11,6 +11,7 @@
  */
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { LEGAL_DOCUMENTS } from '../src/legal/legalContent.js';
 
 const prisma = new PrismaClient();
 
@@ -385,6 +386,12 @@ const profiles: SeedProfile[] = [
 ];
 
 async function main() {
+  const dsn = new URL(process.env.DATABASE_URL ?? 'invalid:');
+  if(process.env.NODE_ENV==='production'||!['localhost','127.0.0.1','::1','[::1]'].includes(dsn.hostname))throw new Error('Synthetic loginable seed is local-only; use a dedicated fixture database.');
+  if(profiles.some(p=>!p.email.endsWith('@simp-seed.demo')))throw new Error('Refusing non-demo profile seed.');
+  for(const doc of LEGAL_DOCUMENTS)await prisma.tosVersion.upsert({where:{type_version:{type:doc.type,version:doc.version}},create:doc,update:{}});
+  const documents=await Promise.all(['tos','privacy'].map(type=>prisma.tosVersion.findFirst({where:{type,effectiveAt:{lte:new Date()}},orderBy:[{effectiveAt:'desc'},{id:'desc'}]})));
+  if(documents.some(doc=>!doc))throw new Error('Current synthetic legal documents required.');
   console.log('Seeding SIMP test profiles...');
 
   const passwordHash = await bcrypt.hash('Demo123!', 10);
@@ -392,8 +399,8 @@ async function main() {
   for (const p of profiles) {
     const user = await prisma.user.upsert({
       where: { email: p.email },
-      update: { emailVerified: true },
-      create: { email: p.email, passwordHash, emailVerified: true },
+      update: { emailVerified: true, ageConfirmedAt: new Date() },
+      create: { email: p.email, passwordHash, emailVerified: true, ageConfirmedAt: new Date() },
     });
 
     await prisma.profile.upsert({
@@ -460,6 +467,9 @@ async function main() {
       });
     }
 
+    // Only synthetic, loopback test users have fixture acceptance records.
+    await prisma.profile.update({where:{userId:user.id},data:{profileCompletedAt:new Date()}});
+    for(const doc of documents)if(doc && !await prisma.tosAcceptance.findFirst({where:{userId:user.id,tosVersionId:doc.id}}))await prisma.tosAcceptance.create({data:{userId:user.id,tosVersionId:doc.id,type:doc.type,version:doc.version,userAgent:'synthetic local fixture'}});
     console.log(`  seeded ${p.displayName} (${p.email})`);
   }
 

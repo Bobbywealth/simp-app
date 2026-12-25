@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { prisma } from '../config/db.js';
-import { requireAuth, requireVerifiedEmail, type AuthedRequest } from '../middleware/auth.js';
+import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
+import { eligibleMemberWhere, eligibleMemberIds, counterpartEligible } from '../services/member-eligibility.service.js';
 import { AppError } from '../utils/errors.js';
 import { cloudinaryThumbnailUrl } from '../services/cloudinary.service.js';
 
@@ -19,7 +21,7 @@ function ageFromBirthDate(birthDate: Date) {
   return age;
 }
 
-matchesRouter.get('/matches', requireAuth, async (req: AuthedRequest, res, next) => {
+matchesRouter.get('/matches', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const userId = req.userId!;
     const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit ?? '20'), 10) || 20));
@@ -37,8 +39,8 @@ matchesRouter.get('/matches', requireAuth, async (req: AuthedRequest, res, next)
         OR: [{ userAId: userId }, { userBId: userId }],
         userAId: { notIn: blockedIds },
         userBId: { notIn: blockedIds },
-        userA: { status: 'ACTIVE' },
-        userB: { status: 'ACTIVE' },
+        userA: eligibleMemberWhere(memberContext(req), memberContext(req).email),
+        userB: eligibleMemberWhere(memberContext(req), memberContext(req).email),
       },
       include: {
         userA: { select: { id: true, profile: true, photos: { where: publicPhotoWhere(), take: 1, orderBy: { position: 'asc' } } } },
@@ -61,6 +63,7 @@ matchesRouter.get('/matches', requireAuth, async (req: AuthedRequest, res, next)
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
     const otherIds = page.map((match) => (match.userAId === userId ? match.userBId : match.userAId));
+    const eligible = await eligibleMemberIds(otherIds, memberContext(req), memberContext(req).email);
     const notes = await prisma.swipe.findMany({
       where: { swiperId: { in: otherIds }, swipedId: userId, action: { in: ['LIKE', 'SUPERLIKE'] } },
     });
@@ -74,7 +77,7 @@ matchesRouter.get('/matches', requireAuth, async (req: AuthedRequest, res, next)
     res.json({
       matches: page.flatMap((match) => {
         const other = match.userAId === userId ? match.userB : match.userA;
-        if (!other.profile) return [];
+        if (!other.profile || !eligible.has(other.id)) return [];
         const photo = other.photos[0];
         return [
           {
@@ -110,7 +113,7 @@ matchesRouter.get('/matches', requireAuth, async (req: AuthedRequest, res, next)
   }
 });
 
-matchesRouter.get('/matches/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+matchesRouter.get('/matches/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
     const userId = req.userId!;
     const match = await prisma.match.findUnique({
@@ -122,6 +125,7 @@ matchesRouter.get('/matches/:id', requireAuth, async (req: AuthedRequest, res, n
     }
     if (!match.isActive) throw new AppError('match_inactive', 409, 'This match is no longer active.');
     const otherUserId = match.userAId === userId ? match.userBId : match.userAId;
+    if (!(await counterpartEligible(otherUserId, memberContext(req)))) throw new AppError('profile_not_available', 404, 'Profile unavailable.');
     const [blocked, other, notes] = await Promise.all([
       prisma.block.findFirst({
         where: {

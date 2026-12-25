@@ -2,6 +2,7 @@ import type { MessageType, Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 import { AppError } from '../utils/errors.js';
+import { requireEligiblePair } from './member-eligibility.service.js';
 import { sanitizeMessage } from '../utils/sanitize.js';
 import { createNotification, dispatchNotification } from './notification.service.js';
 
@@ -31,6 +32,7 @@ export async function authorizeConversation(
   if (other.status !== 'ACTIVE') {
     throw new AppError('recipient_unavailable', 409, 'This person is no longer available.');
   }
+  await requireEligiblePair(userId, other.id, tx);
   const blocked = await tx.block.findFirst({
     where: {
       OR: [

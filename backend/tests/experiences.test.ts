@@ -29,8 +29,9 @@ const { prismaMock, authState } = vi.hoisted(() => ({
       groupBy: vi.fn(),
     },
     user: {
-      findUnique: vi.fn(),
+      findUnique: vi.fn(), findMany: vi.fn(),
     },
+    tosVersion: { findFirst: vi.fn() },
     block: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -117,11 +118,15 @@ const openExperience = (overrides: Record<string, any> = {}) => ({
   ...overrides,
 });
 
+const eligibleFixture = (id = 'user-1') => ({ id, email: id+'@fixture.invalid', status: 'ACTIVE', deletedAt: null, emailVerified: true, ageConfirmedAt: new Date(), profile: { displayName: 'Synthetic Member', bio: 'A complete synthetic profile for tests', city: 'Test City', birthDate: new Date('1990-01-01'), profileCompletedAt: new Date() }, tosAcceptances: [{tosVersionId:'tos-current',type:'tos',version:'1'},{tosVersionId:'privacy-current',type:'privacy',version:'1'}], photos: [], _count: { photos: 1, interests: 3, prompts: 1 } });
+
 beforeEach(() => {
   vi.clearAllMocks();
   authState.userId = 'user-1';
   // Default: eligible host (active account, verified email), no blocks.
-  prismaMock.user.findUnique.mockResolvedValue({ status: 'ACTIVE', emailVerified: true });
+  prismaMock.user.findUnique.mockImplementation(async ({where}) => eligibleFixture(where.id));
+  prismaMock.user.findMany.mockImplementation(async ({where}) => (where.id?.in ?? []).map((id: string) => eligibleFixture(id)));
+  prismaMock.tosVersion.findFirst.mockImplementation(async ({where}) => ({ id: where.type+'-current', type: where.type, version:'1' }));
   prismaMock.block.findMany.mockResolvedValue([]);
   prismaMock.block.findFirst.mockResolvedValue(null);
   prismaMock.match.upsert.mockResolvedValue({ id: 'match-1' });
@@ -296,7 +301,7 @@ describe('POST /experiences/:id/requests/:requestId/approve', () => {
 
   function mockTx(txImpl: Record<string, any>) {
     prismaMock.$transaction.mockImplementation(async (cb: any) =>
-      cb({ $queryRaw: vi.fn().mockResolvedValue([]), ...txImpl }),
+      cb({ $queryRaw: vi.fn().mockResolvedValue([]), user: prismaMock.user, tosVersion: prismaMock.tosVersion, block: prismaMock.block, match: prismaMock.match, ...txImpl }),
     );
   }
 
