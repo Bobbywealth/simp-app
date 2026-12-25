@@ -4,6 +4,7 @@ import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
 import { eligibleMemberWhere, eligibleMemberIds } from '../services/member-eligibility.service.js';
+import { lockRelationshipPairs } from '../services/relationship-lock.js';
 import { AppError } from '../utils/errors.js';
 import { getTodayUsage, utcUsageDay } from '../services/swipe-rate-limit.js';
 import { env } from '../config/env.js';
@@ -83,6 +84,7 @@ swipesRouter.delete('/swipes/:id', requireAuth, async (req: AuthedRequest, res, 
       if (!latest || latest.id !== req.params.id) {
         throw new AppError('only_latest_swipe_rewindable', 409, 'Only your latest swipe can be rewound.');
       }
+      await lockRelationshipPairs(tx, [[userId,latest.swipedId]]);
       const userAId = userId < latest.swipedId ? userId : latest.swipedId;
       const userBId = userId < latest.swipedId ? latest.swipedId : userId;
       await tx.match.updateMany({

@@ -12,6 +12,7 @@ import { AppError } from '../src/utils/errors.js';
 
 const { prismaMock, authState } = vi.hoisted(() => ({
   prismaMock: {
+    $queryRaw: vi.fn(), $executeRaw: vi.fn(),
     experience: {
       create: vi.fn(),
       findMany: vi.fn(),
@@ -37,8 +38,9 @@ const { prismaMock, authState } = vi.hoisted(() => ({
       findFirst: vi.fn(),
     },
     match: {
-      upsert: vi.fn(),
+      upsert: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(),
     },
+    conversation: {createMany:vi.fn()},
     $transaction: vi.fn(),
   },
   authState: { userId: 'user-1' },
@@ -60,6 +62,8 @@ vi.mock('../src/middleware/auth.js', () => ({
 
 vi.mock('../src/services/notification.service.js', () => ({
   notify: vi.fn().mockResolvedValue({ id: 'notif-1' }),
+  createNotification: vi.fn().mockResolvedValue({id:'notif-1'}),
+  dispatchNotification: vi.fn().mockResolvedValue(undefined),
 }));
 
 const { experiencesRouter } = await import('../src/routes/experiences.routes.js');
@@ -130,6 +134,9 @@ beforeEach(() => {
   prismaMock.block.findMany.mockResolvedValue([]);
   prismaMock.block.findFirst.mockResolvedValue(null);
   prismaMock.match.upsert.mockResolvedValue({ id: 'match-1' });
+  prismaMock.match.findUnique.mockResolvedValue(null);
+  prismaMock.match.create.mockResolvedValue({id:'match-1'});
+  prismaMock.$transaction.mockImplementation(async (cb:any)=>cb(prismaMock));
 });
 
 describe('POST /experiences', () => {
@@ -295,13 +302,13 @@ describe('POST /experiences/:id/requests/:requestId/approve', () => {
     experienceId: 'exp-1',
     requesterId: 'requester-1',
     status: 'PENDING',
-    experience: { id: 'exp-1', hostId: 'host-1', capacity: 2, status: 'OPEN' },
+    experience: { id: 'exp-1', hostId: 'host-1', capacity: 2, status: 'OPEN', isActive:true, startsAt:new Date(Date.now()+86400000) },
     ...overrides,
   });
 
   function mockTx(txImpl: Record<string, any>) {
     prismaMock.$transaction.mockImplementation(async (cb: any) =>
-      cb({ $queryRaw: vi.fn().mockResolvedValue([]), user: prismaMock.user, tosVersion: prismaMock.tosVersion, block: prismaMock.block, match: prismaMock.match, ...txImpl }),
+      cb({ $queryRaw: vi.fn().mockResolvedValue([]), $executeRaw:vi.fn().mockResolvedValue(0), conversation:prismaMock.conversation, user: prismaMock.user, tosVersion: prismaMock.tosVersion, block: prismaMock.block, match: prismaMock.match, ...txImpl }),
     );
   }
 

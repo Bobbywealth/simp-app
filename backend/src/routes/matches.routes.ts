@@ -5,6 +5,7 @@ import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
 import { eligibleMemberWhere, eligibleMemberIds, counterpartEligible } from '../services/member-eligibility.service.js';
+import { lockRelationshipPairs } from '../services/relationship-lock.js';
 import { AppError } from '../utils/errors.js';
 import { cloudinaryThumbnailUrl } from '../services/cloudinary.service.js';
 
@@ -202,13 +203,17 @@ matchesRouter.get('/matches/:id', requireAuth, requireMemberEligibility, async (
 matchesRouter.post('/matches/:id/unmatch', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
     const userId = req.userId!;
-    const updated = await prisma.match.updateMany({
-      where: {
-        id: req.params.id,
-        isActive: true,
-        OR: [{ userAId: userId }, { userBId: userId }],
-      },
-      data: { isActive: false, deactivatedAt: new Date(), deactivatedById: userId },
+    const updated = await prisma.$transaction(async (tx) => {
+      const match = await tx.match.findFirst({
+        where: { id: req.params.id, OR: [{ userAId: userId }, { userBId: userId }] },
+        select: { userAId: true, userBId: true },
+      });
+      if (!match) throw new AppError('match_not_found', 404, 'Match not found.');
+      await lockRelationshipPairs(tx, [[match.userAId, match.userBId]]);
+      return tx.match.updateMany({
+        where: { id: req.params.id, isActive: true, OR: [{ userAId: userId }, { userBId: userId }] },
+        data: { isActive: false, deactivatedAt: new Date(), deactivatedById: userId },
+      });
     });
     if (!updated.count) throw new AppError('match_not_found', 404, 'Match not found.');
     res.json({ ok: true });
