@@ -133,7 +133,7 @@ export default function Settings() {
           onToken: async (token) => { await registerPushToken({ token, ...device }); },
           onRoute: (route) => navigate(route),
         });
-        if (result === 'unsupported') throw new Error('Push notifications are available in the installed iOS and Android app.');
+        if (result === 'unsupported') throw new Error('Could not register this device for push notifications. Check your connection and try again in the installed iOS or Android app.');
         if (result === 'denied') throw new Error('Permission was denied. Enable notifications in system settings.');
       },
       'Push notifications enabled.',
