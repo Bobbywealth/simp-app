@@ -12,8 +12,8 @@ vi.mock('../src/utils/logger.js', () => ({ logger: { error: f.error, warn: f.war
 vi.mock('firebase-admin/app', () => ({ cert: f.cert, initializeApp: f.init, getApps: f.getApps }));
 vi.mock('firebase-admin/messaging', () => ({ getMessaging: () => ({ send: f.send }) }));
 vi.mock('web-push', () => ({ default: { setVapidDetails: f.webConfig, sendNotification: f.webSend } }));
-const ios = { id: 'ios', platform: 'IOS', token: 'fake-token', deviceId: 'synthetic-device', endpoint: null, subscription: null };
-const web = { id: 'web', platform: 'WEB', token: 'fake-web', deviceId: null, endpoint: 'https://example.invalid', subscription: {} };
+const ios = { id: 'ios', platform: 'IOS', token: 'fake-token', deviceId: 'synthetic-device', sessionFamilyId: null, endpoint: null, subscription: null };
+const web = { id: 'web', platform: 'WEB', token: 'fake-web', deviceId: null, sessionFamilyId: 'web-family', endpoint: 'https://fcm.googleapis.com/fcm/send/synthetic', subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/synthetic', keys: { auth: 'fixture-auth', p256dh: 'fixture-public' } } };
 const payload = { title: 'Synthetic test', body: 'Synthetic test' };
 
 beforeEach(() => {
@@ -24,7 +24,7 @@ beforeEach(() => {
   f.env.VAPID_PUBLIC_KEY = '';
   f.env.VAPID_PRIVATE_KEY = '';
   f.findMany.mockResolvedValue([ios, web]);
-  f.sessions.mockResolvedValue([{ deviceId: 'synthetic-device', platform: 'IOS' }]);
+  f.sessions.mockResolvedValue([{ deviceId: 'synthetic-device', platform: 'IOS', familyId: 'ios-family' }, { deviceId: null, platform: 'WEB', familyId: 'web-family' }]);
 });
 
 async function service() { return import('../src/services/push.service.js'); }
@@ -68,9 +68,9 @@ it('never sends native push to a legacy token without a bound device or to an ex
   f.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{}';
   f.env.VAPID_PUBLIC_KEY = 'test'; f.env.VAPID_PRIVATE_KEY = 'test';
   f.findMany.mockResolvedValue([ios, { ...ios, id: 'legacy', deviceId: null }, web]);
-  f.sessions.mockResolvedValue([]);
+  f.sessions.mockResolvedValue([{ deviceId: null, platform: 'WEB', familyId: 'web-family' }]);
   expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 1 });
-  expect(f.sessions).toHaveBeenCalledWith({ where: expect.objectContaining({ userId: 'fake-user', revokedAt: null, expiresAt: { gt: expect.any(Date) }, deviceId: { not: null } }), select: { deviceId: true, platform: true } });
+  expect(f.sessions).toHaveBeenCalledWith({ where: expect.objectContaining({ userId: 'fake-user', revokedAt: null, expiresAt: { gt: expect.any(Date) } }), select: { deviceId: true, platform: true, familyId: true } });
   expect(f.send).not.toHaveBeenCalled();
   expect(f.webSend).toHaveBeenCalledOnce();
   expect(f.updateMany).not.toHaveBeenCalled();
@@ -81,4 +81,20 @@ it('never sends a native token when only another device/platform session is acti
   expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 0 });
   expect(f.send).not.toHaveBeenCalled();
   expect(f.updateMany).not.toHaveBeenCalled();
+});
+
+it('does not dispatch malicious stored endpoints or mismatched subscription endpoints', async () => {
+  f.env.VAPID_PUBLIC_KEY = 'test'; f.env.VAPID_PRIVATE_KEY = 'test';
+  f.findMany.mockResolvedValue([{ ...web, endpoint: 'https://127.0.0.1/secret' }, { ...web, subscription: { ...web.subscription, endpoint: 'https://web.push.apple.com/different' } }]);
+  expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 0 });
+  expect(f.webSend).not.toHaveBeenCalled();
+  expect(f.updateMany).not.toHaveBeenCalled();
+});
+it('fails closed for legacy or revoked browser session and sends safe generic details for an active current family', async () => {
+  f.env.VAPID_PUBLIC_KEY = 'test'; f.env.VAPID_PRIVATE_KEY = 'test';
+  f.findMany.mockResolvedValue([{ ...web, id: 'legacy', sessionFamilyId: null }, { ...web, id: 'old', sessionFamilyId: 'old-family' }, web]);
+  expect(await (await service()).sendPushToUser('fake-user', { title: 'private', body: 'private', data: { route: '/messages/private' } })).toEqual({ configured: true, sent: 1 });
+  const payload = JSON.parse(f.webSend.mock.calls[0]?.[1]);
+  expect(payload).toMatchObject({ title: 'SIMP', body: 'You have a new notification.', data: { route: '/notifications' } });
+  expect(f.webSend.mock.calls[0]?.[2]).toMatchObject({ timeout: 5000, agent: expect.anything() });
 });

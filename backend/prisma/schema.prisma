@@ -700,6 +700,8 @@ model PushToken {
   // using the `web-push` library without re-deriving the structure.
   subscription Json?
   endpoint     String?      @unique
+  // Browser push subscription belongs to the authenticated refresh family.
+  sessionFamilyId String?
   deviceId     String?
   deviceName   String?
   platform     PushPlatform
