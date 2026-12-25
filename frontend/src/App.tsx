@@ -198,7 +198,7 @@ export default function App() {
               <Route path="/experiences/:id" element={<PageTransition routeKey="/experiences/:id"><ProtectedRoute requireOnboarding><ExperienceDetail /></ProtectedRoute></PageTransition>} />
               <Route path="/licenses" element={<ProtectedRoute requireOnboarding><Licenses /></ProtectedRoute>} />
               <Route path="/admin/*" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}><Admin /></ProtectedRoute>} />
-              <Route path="/safety" element={<ProtectedRoute recoveryAllowed allowUnverified><MemberSafety /></ProtectedRoute>} />
+              <Route path="/member-safety" element={<ProtectedRoute recoveryAllowed allowUnverified><MemberSafety /></ProtectedRoute>} />
               <Route path="/settings/blocked" element={<ProtectedRoute recoveryAllowed allowUnverified><BlockedUsers /></ProtectedRoute>} />
               <Route path="*" element={<ProtectedRoute><NotFound /></ProtectedRoute>} />
             </Routes>

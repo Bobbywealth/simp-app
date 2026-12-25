@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { ProtectedRoute } from '../ProtectedRoute';
 import { useAuth } from '../../store/auth';
 import { bindMemberGate, memberGateEpoch, parseMemberGate, recordMemberGate, useMemberGate } from '../../store/memberGate';
-import { apiFetch, setTokens } from '../../api/client';
+import { apiFetch, getAccessToken, refreshAccessToken, setTokens } from '../../api/client';
 
 vi.mock('../../capacitor', () => ({
   isNative: () => false, getDeviceContext: vi.fn().mockResolvedValue({}), hydrateRefreshTokenNative: vi.fn(), persistRefreshTokenNative: vi.fn(),
@@ -28,7 +28,7 @@ describe('member gate at the protected route entrypoint', () => {
     expect(screen.getByRole('heading', {name: 'Verify your email'})).toBeInTheDocument();
     expect(screen.queryByText('Private member feature')).toBeNull();
     expect(screen.getByRole('link', {name: 'Open verification'})).toHaveAttribute('href', '/verify-email-pending');
-    expect(screen.getByRole('link', {name: 'Report or block someone'})).toHaveAttribute('href', '/safety');
+    expect(screen.getByRole('link', {name: 'Report or block someone'})).toHaveAttribute('href', '/member-safety');
     expect(useAuth.getState().user?.id).toBe('u1');
   });
 
@@ -70,6 +70,18 @@ describe('member gate at the protected route entrypoint', () => {
     recordMemberGate(parseMemberGate('email_verification_required', 403)!);
     render(<MemoryRouter><ProtectedRoute recoveryAllowed allowUnverified><p>Account safety controls</p></ProtectedRoute></MemoryRouter>);
     expect(screen.getByText('Account safety controls')).toBeInTheDocument();
+  });
+
+  it('does not overwrite replacement access token when old refresh fails', async () => {
+    let complete!: (r: Response) => void;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise<Response>((resolve) => { complete = resolve; })));
+    const pending = refreshAccessToken();
+    await waitFor(() => expect(complete).toBeTypeOf('function'));
+    const replacement = token('u2', 's2');
+    await setTokens(replacement);
+    complete(response(401, {error:'invalid_refresh'}));
+    expect(await pending).toBe(false);
+    expect(getAccessToken()).toBe(replacement);
   });
 
   it('does not carry stale gate across sessions or same-user logout', async () => {

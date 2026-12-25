@@ -80,7 +80,7 @@ export function MemberGateScreen({ gate }: { gate: MemberGate }) {
     <button type="button" className="btn-gold-outline min-h-11" disabled={busy} onClick={() => void recheck()}>{busy ? 'Checking…' : 'Check requirements again'}</button>
     {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
     <nav aria-label="Safety and account" className="flex flex-col gap-3 border-t border-white/10 pt-5 text-sm text-gold-300">
-      <Link className="min-h-11" to="/safety">Report or block someone</Link>
+      <Link className="min-h-11" to="/member-safety">Report or block someone</Link>
       <Link className="min-h-11" to="/settings">Account settings &amp; account deletion</Link>
       <Link className="min-h-11" to="/experiences/mine">Manage existing plans</Link>
       <button type="button" className="min-h-11 text-left" onClick={() => void logout().then(() => navigate('/login', { replace: true }))}>Log out</button>
