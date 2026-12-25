@@ -21,7 +21,7 @@ const { activatePendingBroadcast, startPendingBroadcastReconciliation, closeBroa
   await import('../src/services/live-publication.service.js');
 beforeEach(() => {
   vi.resetAllMocks();
-  f.findFirst.mockResolvedValue({ id: 'synthetic-room', updatedAt: new Date() });
+  f.findFirst.mockResolvedValue({ id: 'synthetic-room', providerCleanupRevision: 1 });
   f.findMany.mockResolvedValue([]);
   f.updateMany.mockResolvedValue({ count: 1 });
   f.transaction.mockImplementation(async (callback) => callback({ liveStream: { updateMany: f.updateMany } }));
@@ -157,5 +157,5 @@ it('host end hides before provider failure and retries both room and recording b
 it('preserves a cleanup marker changed by late recording or concurrent DB update', async () => {
   f.updateMany.mockResolvedValueOnce({count:0});
   expect(await cleanupEndedBroadcast('ended-fixture')).toBe(false);
-  expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({providerCleanupPending:true,updatedAt:expect.any(Date)})}));
+  expect(f.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({providerCleanupPending:true,providerCleanupRevision:1})}));
 });
