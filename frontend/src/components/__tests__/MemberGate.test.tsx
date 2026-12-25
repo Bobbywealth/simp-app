@@ -72,6 +72,13 @@ describe('member gate at the protected route entrypoint', () => {
     expect(screen.getByText('Account safety controls')).toBeInTheDocument();
   });
 
+  it('allows verified moderation staff despite dating eligibility restrictions', () => {
+    useAuth.setState({user:{...user!,role:'ADMIN'}});
+    recordMemberGate(parseMemberGate('profile_required',409)!);
+    render(<MemoryRouter><ProtectedRoute recoveryAllowed allowedRoles={['ADMIN','SUPER_ADMIN']}><p>Moderation console</p></ProtectedRoute></MemoryRouter>);
+    expect(screen.getByText('Moderation console')).toBeInTheDocument();
+  });
+
   it('does not overwrite replacement access token when old refresh fails', async () => {
     let complete!: (r: Response) => void;
     vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise<Response>((resolve) => { complete = resolve; })));
