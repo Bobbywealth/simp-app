@@ -4,6 +4,7 @@ import { getRealtimeServer } from '../sockets/realtime.js';
 import { AppError } from '../utils/errors.js';
 import { requireEligiblePair } from './member-eligibility.service.js';
 import { assertTextMessage, publicMessage } from './member-media.js';
+import { lockRelationshipPairs } from './relationship-lock.js';
 import { sanitizeMessage } from '../utils/sanitize.js';
 import { createNotification, dispatchNotification } from './notification.service.js';
 
@@ -12,6 +13,17 @@ export async function authorizeConversation(
   conversationId: string,
   userId: string,
 ) {
+  // This initial read identifies the immutable relationship key, not access.
+  // Block, unmatch and plan-connection mutations use the same transaction lock.
+  const preliminary = await tx.conversation.findUnique({
+    where: { id: conversationId },
+    select: { match: { select: { userAId: true, userBId: true } } },
+  });
+  if (!preliminary) throw new AppError('conversation_not_found', 404, 'Conversation not found.');
+  if (preliminary.match.userAId !== userId && preliminary.match.userBId !== userId) {
+    throw new AppError('not_your_conversation', 403, 'You cannot access this conversation.');
+  }
+  await lockRelationshipPairs(tx, [[preliminary.match.userAId, preliminary.match.userBId]]);
   const conversation = await tx.conversation.findUnique({
     where: { id: conversationId },
     include: {
@@ -75,7 +87,7 @@ export async function sendMessage(input: SendMessageInput) {
         },
       });
       if (existing) {
-        if (existing.senderId !== input.senderId) {
+        if (existing.senderId !== input.senderId || (!existing.deletedAt && existing.body !== body)) {
           throw new AppError('message_id_conflict', 409, 'Message identifier conflict.');
         }
         return { message: existing, recipientId: other.id, notificationId: null, created: false };

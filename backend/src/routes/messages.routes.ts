@@ -15,6 +15,7 @@ import {
   sendMessage,
 } from '../services/messaging.service.js';
 import { cloudinaryThumbnailUrl } from '../services/cloudinary.service.js';
+import { lockRelationshipPairs } from '../services/relationship-lock.js';
 import { trackAnalytics } from '../services/analytics.service.js';
 
 export const messagesRouter = Router();
@@ -134,19 +135,25 @@ messagesRouter.get('/conversations/unread-count', requireAuth, requireMemberElig
 
 messagesRouter.post('/matches/:matchId/conversation', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
-    const match = await prisma.match.findUnique({ where: { id: req.params.matchId } });
-    if (!match || (match.userAId !== req.userId && match.userBId !== req.userId)) {
-      throw new AppError('match_not_found', 404, 'Match not found.');
-    }
-    if (!match.isActive) throw new AppError('match_inactive', 409, 'This match is no longer active.');
-    const otherId = match.userAId === req.userId ? match.userBId : match.userAId;
-    await requireEligiblePair(req.userId!, otherId);
-    const block = await prisma.block.findFirst({ where: { OR: [{ blockerId: req.userId!, blockedId: otherId }, { blockerId: otherId, blockedId: req.userId! }] } });
-    if (block) throw new AppError('messaging_blocked', 403, 'Messaging is unavailable.');
-    const conversation = await prisma.conversation.upsert({
-      where: { matchId: match.id },
-      create: { matchId: match.id },
-      update: {},
+    const conversation = await prisma.$transaction(async (tx) => {
+      const userId = req.userId!;
+      const initial = await tx.match.findUnique({ where: { id: req.params.matchId } });
+      if (!initial || (initial.userAId !== userId && initial.userBId !== userId)) {
+        throw new AppError('match_not_found', 404, 'Match not found.');
+      }
+      await lockRelationshipPairs(tx, [[initial.userAId, initial.userBId]]);
+      const match = await tx.match.findUnique({ where: { id: req.params.matchId } });
+      if (!match || (match.userAId !== userId && match.userBId !== userId)) {
+        throw new AppError('match_not_found', 404, 'Match not found.');
+      }
+      if (!match.isActive) throw new AppError('match_inactive', 409, 'This match is no longer active.');
+      const otherId = match.userAId === userId ? match.userBId : match.userAId;
+      await requireEligiblePair(userId, otherId, tx);
+      const block = await tx.block.findFirst({ where: { OR: [{ blockerId: userId, blockedId: otherId }, { blockerId: otherId, blockedId: userId }] } });
+      if (block) throw new AppError('messaging_blocked', 403, 'Messaging is unavailable.');
+      return tx.conversation.upsert({
+        where: { matchId: match.id }, create: { matchId: match.id }, update: {},
+      });
     });
     res.status(201).json({ conversationId: conversation.id });
   } catch (error) {
@@ -156,9 +163,12 @@ messagesRouter.post('/matches/:matchId/conversation', requireAuth, requireMember
 
 messagesRouter.get('/conversations/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
-    const result = await prisma.$transaction(async (tx) => authorizeConversation(tx, req.params.id!, req.userId!));
+    const { result, photo } = await prisma.$transaction(async (tx) => {
+      const result = await authorizeConversation(tx, req.params.id!, req.userId!);
+      const photo = await tx.photo.findFirst({ where: { userId: result.other.id, ...publicPhotoWhere() }, orderBy: { position: 'asc' } });
+      return { result, photo };
+    });
     const other = result.other;
-    const photo = await prisma.photo.findFirst({ where: { userId: other.id, ...publicPhotoWhere() }, orderBy: { position: 'asc' } });
     res.json({
       id: result.conversation.id,
       matchId: result.conversation.matchId,
@@ -179,13 +189,15 @@ messagesRouter.get('/conversations/:id/messages', requireAuth, requireMemberElig
     const conversationId = req.params.id!;
     const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit ?? '40'), 10) || 40));
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
-    await prisma.$transaction(async (tx) => authorizeConversation(tx, conversationId, req.userId!));
-    const rows = await prisma.message.findMany({
-      where: { conversationId },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      include: { sender: { select: { status: true, deletedAt: true } } },
+    const rows = await prisma.$transaction(async (tx) => {
+      await authorizeConversation(tx, conversationId, req.userId!);
+      return tx.message.findMany({
+        where: { conversationId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        include: { sender: { select: { status: true, deletedAt: true } } },
+      });
     });
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
@@ -264,16 +276,21 @@ messagesRouter.post('/conversations/:id/read', requireAuth, requireMemberEligibi
 
 messagesRouter.get('/messages/:id', requireAuth, requireMemberEligibility, async (req: AuthedRequest, res, next) => {
   try {
-    const message = await prisma.message.findUnique({
-      where: { id: req.params.id },
-      include: { conversation: { select: { matchId: true } } },
+    const message = await prisma.$transaction(async (tx) => {
+      const initial = await tx.message.findUnique({ where: { id: req.params.id }, select: { conversationId: true } });
+      if (!initial) throw new AppError('message_not_found', 404, 'Message not found.');
+      try {
+        await authorizeConversation(tx, initial.conversationId, req.userId!);
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'not_your_conversation') {
+          throw new AppError('message_not_found', 404, 'Message not found.');
+        }
+        throw error;
+      }
+      const current = await tx.message.findUnique({ where: { id: req.params.id } });
+      if (!current) throw new AppError('message_not_found', 404, 'Message not found.');
+      return current;
     });
-    if (!message) throw new AppError('message_not_found', 404, 'Message not found.');
-    const match = await prisma.match.findUnique({ where: { id: message.conversation.matchId } });
-    if (!match || (match.userAId !== req.userId && match.userBId !== req.userId)) {
-      throw new AppError('message_not_found', 404, 'Message not found.');
-    }
-    await prisma.$transaction((tx) => authorizeConversation(tx, message.conversationId, req.userId!));
     res.json(publicMessage(message));
   } catch (error) {
     next(error);
