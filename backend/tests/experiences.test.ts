@@ -118,7 +118,7 @@ const openExperience = (overrides: Record<string, any> = {}) => ({
   ...overrides,
 });
 
-const eligibleFixture = (id = 'user-1') => ({ id, email: id+'@fixture.invalid', status: 'ACTIVE', deletedAt: null, emailVerified: true, ageConfirmedAt: new Date(), profile: { displayName: 'Synthetic Member', bio: 'A complete synthetic profile for tests', city: 'Test City', birthDate: new Date('1990-01-01'), profileCompletedAt: new Date() }, tosAcceptances: [{tosVersionId:'tos-current',type:'tos',version:'1'},{tosVersionId:'privacy-current',type:'privacy',version:'1'}], _count: { photos: 1, interests: 3, prompts: 1 } });
+const eligibleFixture = (id = 'user-1') => ({ id, email: id+'@fixture.invalid', status: 'ACTIVE', deletedAt: null, emailVerified: true, ageConfirmedAt: new Date(), profile: { displayName: 'Synthetic Member', bio: 'A complete synthetic profile for tests', city: 'Test City', birthDate: new Date('1990-01-01'), profileCompletedAt: new Date() }, tosAcceptances: [{tosVersionId:'tos-current',type:'tos',version:'1'},{tosVersionId:'privacy-current',type:'privacy',version:'1'}], photos: [], _count: { photos: 1, interests: 3, prompts: 1 } });
 
 beforeEach(() => {
   vi.clearAllMocks();

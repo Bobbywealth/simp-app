@@ -32,16 +32,17 @@ async function main() {
     const doc=(type:string,version:string,offset:number)=>prisma.tosVersion.create({data:{type,version,summary:'Synthetic fixture document',content:'Synthetic fixture only',effectiveAt:new Date(Date.now()+offset)}});
     const [tos,privacy,old,future]=await Promise.all([doc('tos','current',-10000),doc('privacy','current',-10000),doc('tos','old',-20000),doc('tos','future',3600000)]);
     const interests=await Promise.all(['a','b','c'].map(slug=>prisma.interest.create({data:{slug,label:slug}})));
-    async function member(id:string, options:{ email?:string; verified?:boolean; age?:boolean; dob?:Date; incomplete?:boolean; noProfile?:boolean; stale?:boolean; gender?:'MAN'|'WOMAN' }={}) {
+    async function member(id:string, options:{ email?:string; verified?:boolean; age?:boolean; dob?:Date; incomplete?:boolean; noProfile?:boolean; stale?:boolean; photoStatus?:'APPROVED'|'PENDING'|'REJECTED';photoUrl?:string; gender?:'MAN'|'WOMAN' }={}) {
       const user=await prisma.user.create({data:{id,email:options.email??id+'@fixture.invalid',passwordHash:'!synthetic-only',emailVerified:options.verified!==false,ageConfirmedAt:options.age===false?null:new Date(),
         ...(options.noProfile?{}:{profile:{create:{displayName:id,bio:options.incomplete?'short':'A fully synthetic example member biography',birthDate:options.dob??new Date('1990-01-01'),gender:options.gender??'WOMAN',lookingFor:options.gender==='MAN'?'WOMEN':'MEN',city:'Fixture city',profileCompletedAt:new Date()}},
-          photos:{create:{url:'https://example.invalid/fixture.jpg',position:0,status:'APPROVED'}},prompts:{create:{question:'Example?',answer:'Synthetic answer'}}}),
+          photos:{create:{url:options.photoUrl??'https://example.invalid/fixture.jpg',position:0,status:options.photoStatus??'APPROVED'}},prompts:{create:{question:'Example?',answer:'Synthetic answer'}}}),
         tosAcceptances:{create:[{tosVersionId:options.stale?old.id:tos.id,type:'tos',version:options.stale?old.version:tos.version},{tosVersionId:privacy.id,type:'privacy',version:privacy.version}]}
       }});
       if(!options.noProfile)await prisma.userInterest.createMany({data:interests.map(i=>({userId:id,interestId:i.id}))});
       return user.id;
     }
     const a=await member('eligible-a',{gender:'MAN'}),b=await member('eligible-b'),unverified=await member('unverified',{verified:false}),noAge=await member('no-age',{age:false}),minor=await member('minor',{dob:new Date('2015-01-01')}),stale=await member('old-terms',{stale:true}),incomplete=await member('incomplete',{incomplete:true}),noProfile=await member('no-profile',{noProfile:true});
+    const pending=await member('pending-photo',{photoStatus:'PENDING'}),rejected=await member('rejected-photo',{photoStatus:'REJECTED'}),privatePhoto=await member('private-photo',{photoUrl:'https://example.invalid/image/private/fixture.jpg'});
     const demo=await member('demo-member',{email:'testing-fixture@simp-seed.demo',gender:'MAN'}),demoHost=await member('demo-host',{email:'testing-host@simp-seed.demo'});
     const futureStart=new Date(Date.now()+86400000);
     const plan=await prisma.experience.create({data:{hostId:b,title:'Synthetic plan',category:'DINNER',city:'Fixture city',startsAt:futureStart,capacity:4,isActive:true,status:'OPEN'}});
@@ -53,7 +54,7 @@ async function main() {
     const live=await prisma.liveStream.create({data:{broadcasterId:b,title:'Synthetic live'}});
     const badLive=await prisma.liveStream.create({data:{broadcasterId:minor,title:'Unavailable synthetic live'}});
     const demoLive=await prisma.liveStream.create({data:{broadcasterId:demoHost,title:'Synthetic demo live'}});
-    const errors=[[unverified,403,'email_verification_required'],[noAge,451,'legal_compliance_required'],[minor,403,'adult_profile_required'],[stale,451,'legal_compliance_required'],[incomplete,409,'profile_incomplete'],[noProfile,409,'profile_required']] as const;
+    const errors=[[unverified,403,'email_verification_required'],[noAge,451,'legal_compliance_required'],[minor,403,'adult_profile_required'],[stale,451,'legal_compliance_required'],[incomplete,409,'profile_incomplete'],[noProfile,409,'profile_required'],[pending,409,'photo_review_pending'],[rejected,409,'profile_incomplete'],[privatePhoto,409,'profile_incomplete']] as const;
     const createBody={title:'Synthetic plan creation',category:'DINNER',city:'Fixture city',startsAt:futureStart.toISOString(),capacity:4};
     for(const [id,http,code] of errors){
       for(const url of ['/discovery','/explore','/matches','/conversations','/experiences','/live/streams']) await status(api.get(url).set(auth(id)),http,code);
@@ -63,6 +64,8 @@ async function main() {
       await status(api.post('/live/token').set(auth(id)).send({streamId:live.id}),http,code);
       const state=await status(api.get('/users/me/member-eligibility').set(auth(id)),200);eq(state.eligible,false);eq(state.reason,code);
     }
+    await status(api.post('/users/me/onboarding/complete').set(auth(pending)),200);
+    eq((await status(api.get('/users/me/member-eligibility').set(auth(pending)),200)).reason,'photo_review_pending');
     eq(await prisma.swipe.count(),0);eq(await prisma.experienceRequest.count(),0);
     const discovered=await status(api.get('/explore').set(auth(a)),200);
     ok(discovered.profiles.some((p:any)=>p.userId===b));ok(discovered.profiles.every((p:any)=>p.userId===b));

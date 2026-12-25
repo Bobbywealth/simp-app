@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { AppError } from '../utils/errors.js';
 import { discoveryAudience, sameDemoAudience } from '../utils/demo-accounts.js';
+import { publicPhotoWhere } from './photo-visibility.js';
 
 type Db = Prisma.TransactionClient;
 type LegalDoc = { id: string; version: string; type: string };
@@ -41,7 +42,8 @@ function eligibilitySelect(legal: LegalContext) {
       where: { tosVersionId: { in: [legal.tos?.id, legal.privacy?.id].filter((id): id is string => Boolean(id)) } },
       select: { tosVersionId: true, type: true, version: true },
     },
-    _count: { select: { photos: true, prompts: true, interests: true } },
+    photos: { where: { status: 'PENDING' }, select: { id: true }, take: 1 },
+    _count: { select: { photos: { where: publicPhotoWhere() }, prompts: true, interests: true } },
   } satisfies Prisma.UserSelect;
 }
 type MemberRow = Prisma.UserGetPayload<{ select: ReturnType<typeof eligibilitySelect> }>;
@@ -53,7 +55,7 @@ function missingProfile(row: MemberRow) {
     if (!row.profile.bio || row.profile.bio.trim().length < 20) missing.push('bio');
     if (!row.profile.city?.trim()) missing.push('city');
   }
-  if (row._count.photos < 1) missing.push('photo');
+  if (row._count.photos < 1) missing.push(row.photos.length ? 'photo_review_pending' : 'photo');
   if (row._count.interests < 3) missing.push('interests');
   if (row._count.prompts < 1) missing.push('prompt');
   return missing;
@@ -86,9 +88,12 @@ export async function assertMemberEligibility(userId: string, db: Db = prisma, l
     details: { missing, currentVersions: { tos: context.tos?.version ?? null, privacy: context.privacy?.version ?? null } },
   });
   const profileMissing = missingProfile(row);
-  if (profileMissing.length) throw new AppError('profile_incomplete', 409, 'Complete your profile to use this feature.', {
+  if (profileMissing.length) {
+    const pendingOnly = profileMissing.length === 1 && profileMissing[0] === 'photo_review_pending';
+    throw new AppError(pendingOnly ? 'photo_review_pending' : 'profile_incomplete', 409, pendingOnly ? 'Your profile photo is under review. You can use member features after approval.' : 'Complete your profile to use this feature.', {
     details: { missing: profileMissing, percent: Math.max(0, Math.min(100, Math.round((6 - profileMissing.length) / 6 * 100))) },
-  });
+    });
+  }
   return { ...context, email: row.email };
 }
 
@@ -100,7 +105,7 @@ export function eligibleMemberWhere(legal: LegalContext, viewerEmail?: string): 
   return {
     status: 'ACTIVE', deletedAt: null, emailVerified: true, ageConfirmedAt: { not: null },
     profile: { is: { birthDate: { lte: adultBirthDateCutoff(legal.now) }, displayName: { not: '' }, bio: { not: null }, city: { not: null } } },
-    photos: { some: {} }, prompts: { some: {} }, interests: { some: {} },
+    photos: { some: publicPhotoWhere() }, prompts: { some: {} }, interests: { some: {} },
     AND: [
       { tosAcceptances: { some: acceptance(legal.tos) } },
       { tosAcceptances: { some: acceptance(legal.privacy) } },

@@ -84,10 +84,10 @@ function adultBirthDate(value: string): Date {
   }
   const today = new Date();
   const oldest = new Date(Date.UTC(today.getUTCFullYear() - 100, today.getUTCMonth(), today.getUTCDate()));
+  if (parsed < oldest) throw new AppError('invalid_birth_date', 400, 'Enter a valid birth date.');
   if (!isAdultBirthDate(parsed, today)) {
     throw new AppError('age_requirement_not_met', 403, 'You must be at least 18 to use SIMP.');
   }
-  if (parsed < oldest) throw new AppError('invalid_birth_date', 400, 'Enter a valid birth date.');
   return parsed;
 }
 
@@ -368,11 +368,13 @@ usersRouter.post('/me/onboarding/complete', requireAuth, async (req: AuthedReque
     try {
       await assertMemberEligibility(userId);
     } catch (error) {
-      if (error instanceof AppError) {
+      if (error instanceof AppError && error.code === 'photo_review_pending') {
+        // The person has completed onboarding; approved public photo remains
+        // required for every member-facing feature until moderation finishes.
+      } else if (error instanceof AppError) {
         const missing = error.details?.missing ?? [error.code === 'email_verification_required' ? 'emailVerification' : error.code === 'adult_profile_required' ? 'birthDate' : error.code === 'profile_required' ? 'profile' : error.code];
         throw new AppError('onboarding_incomplete', 409, 'Finish each onboarding step first.', { details: { missing } });
-      }
-      throw error;
+      } else throw error;
     }
     await prisma.user.update({
       where: { id: userId },

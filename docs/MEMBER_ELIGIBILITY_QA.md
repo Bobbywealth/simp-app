@@ -3,7 +3,7 @@
 Member features now require a verified email, legitimate adult DOB (18–100,
 per existing profile rules), explicit age confirmation, acceptance of both
 current-effective legal documents and live profile completeness (name, bio,
-city, photo, three interests, prompt). Moderator selfie verification remains
+city, at least one APPROVED public photo, three interests, prompt). Pending photo review can complete onboarding but cannot access member features. Moderator selfie verification remains
 optional. Peer queries also enforce eligibility and reserved demo audience.
 
 ## Synthetic HTTP fixture
