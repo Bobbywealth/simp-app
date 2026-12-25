@@ -596,6 +596,7 @@ model LiveStream {
   lastPublicationCheckAt DateTime?
   mediaMissingSince DateTime?
   providerCleanupPending Boolean @default(false)
+  providerCleanupRevision Int @default(0)
   // LiveKit egress state for moderator review + App Store / Play Store
   // trust-and-safety compliance. recordingEgressId is the LiveKit handle
   // (stopped when the stream ends); recordingUrl is the resolved S3
