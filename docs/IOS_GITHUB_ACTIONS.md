@@ -1,14 +1,12 @@
 # iOS Build via GitHub Actions
 
 This document covers the one-time setup for building signed SIMP .ipa files
-in CI without needing a local Mac. After setup, every push to `main` that
-touches `frontend/` produces a signed `SIMP-*.ipa` artifact in the Actions
-tab, ready for upload to App Store Connect.
+in CI without needing a local Mac. After setup, manually dispatch a signed build from the approved `main` commit with explicit version and build inputs. The workflow produces a signed IPA and verification receipt, not a store upload.
 
 The build runs on the GitHub-hosted `macos-latest` runner. The
 `Bobbywealth/simp-app` repo is public, so macOS runner minutes are free.
 
-## Required GitHub Secrets (7 total)
+## Required GitHub signing secrets (4 total)
 
 Add these at **Repo → Settings → Secrets and variables → Actions → New
 repository secret**:
@@ -16,18 +14,11 @@ repository secret**:
 | Secret name | What it is | Where to get it |
 |---|---|---|
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID | developer.apple.com → Membership |
-| `APPLE_KEY_ID` | App Store Connect API Key ID | App Store Connect → Users & Access → Keys |
-| `APPLE_ISSUER_ID` | App Store Connect API Issuer ID | Same page as Key ID |
-| `APPLE_API_KEY_BASE64` | base64 of the `.p8` file | `base64 AuthKey_XXXX.p8 > apikey.b64` |
 | `APPLE_DIST_CERT_BASE64` | base64 of the `.p12` cert | `base64 ios_dist.p12 > cert.p12.b64` |
 | `APPLE_DIST_CERT_PASSWORD` | The `.p12` export password | Whatever you set when exporting |
 | `APPLE_PROVISION_PROFILE_BASE64` | base64 of the `.mobileprovision` | `base64 SIMP_App_Store.mobileprovision > provision.b64` |
 
-Plus one **repo variable** (not a secret):
-
-| Variable name | Value | Effect |
-|---|---|---|
-| `ENABLE_TESTFLIGHT_UPLOAD` | `true` or unset | `true` → auto-uploads each .ipa to TestFlight via `xcrun altool` |
+The optional automatic TestFlight upload hook has been removed. Existing upload credentials and variables are not used by these workflows; no new upload credentials are needed.
 
 ## One-time Apple-side setup
 
@@ -76,62 +67,32 @@ If you need to create it, the format is:
 4. Name: `SIMP App Store` → Generate.
 5. Download the `.mobileprovision` file.
 
-### 5. Create an App Store Connect API key
-
-1. App Store Connect → **Users and Access** → **Keys** → **App Store
-   Connect API** → Generate.
-2. Access: **App Manager** (minimum) or Admin.
-3. Download the `.p8` file (you only see this once).
-4. Note the **Key ID** and **Issuer ID** from the page header.
-
-### 6. Generate the base64-encoded files
+### 5. Generate the base64-encoded files
 
 ```bash
 cd ~/Desktop
 base64 ios_dist.p12 > ios_dist.p12.b64
 base64 SIMP_App_Store.mobileprovision > provision.b64
-base64 AuthKey_<KEY_ID>.p8 > apikey.b64
 ```
 
 Copy the contents of each `.b64` file (no newlines, single line of base64)
 into the matching GitHub secret.
 
-## Triggering a build
+## Triggering an explicitly versioned release build
 
-The workflow runs automatically when:
-- A commit is pushed to `main` that touches `frontend/**` or
-  `.github/workflows/ios-build.yml`.
-- You click **Run workflow** from the Actions tab → iOS Build → Run workflow.
+1. In App Store Connect, confirm the intended app version train and highest used build for that train (including TestFlight and already allocated/generated signed artifacts). Repository fallback build `6` is not proof of the store state.
+2. From Actions → iOS Build → Run workflow, select approved `main`. Enter the exact selected `release_version` in three-part numeric format (`1.0.0` for the 1.0 train after confirming it), `highest_used_build` as the verified integer floor, and a strictly larger integer `release_build`. Observed previous signed artifacts establish a conservative floor of 6 for iOS and 7 for Android; these are not proof of the highest store build. Resolve any historical non-integer builds manually first.
+3. The workflow passes version/build explicitly to Xcode, verifies archive and exported IPA identity/version/SDK/signature, and disables export's automatic renumbering. Download the versioned `simp-ios-<version>-build-<number>-<run>-<attempt>` artifact and verify the receipt contains the approved source commit, version/build, API endpoint and SHA-256. A new submission needs a fresh verified unused build. A retry of the same intended unsubmitted build can reuse its number only after confirming it has not been consumed.
 
-First build: ~10–12 minutes (cold cache, downloads Xcode + CocoaPods +
-Node). Subsequent builds: ~6–8 minutes with warm caches.
+No push triggers signed release builds; normal CI remains on pushes. Jobs are serialized per platform but the workflow cannot independently verify the operator-supplied store/build floor. It never uploads, submits or releases an app.
 
-## Downloading the .ipa
+## Android releases
 
-1. Go to **Actions** → click the run → scroll to **Artifacts** at the bottom.
-2. Download `simp-ios-ipa.zip`.
-3. Unzip to get `SIMP-0.3.0.ipa`.
+Actions → Android Build → Run workflow uses the same explicit inputs; the highest used build must cover all Play tracks and previously allocated versionCodes across all versions (maximum 2,100,000,000). Gradle uses the selected version and code; the workflow verifies JAR signing against the configured upload certificate, validates the bundle, inspects its actual base manifest with pinned official bundletool and saves the AAB plus receipt. Verify Play Console upload key/store state separately. No Play upload is performed.
 
-## Uploading to App Store Connect
+## Manual upload to App Store Connect (after release approval)
 
-Three options:
-
-### Option A: TestFlight auto-upload (recommended)
-Set the repo variable `ENABLE_TESTFLIGHT_UPLOAD=true`. Every build lands in
-TestFlight automatically. You'll need to have created the app in App Store
-Connect first (one-time manual step) and the build will appear under
-**My Apps → SIMP → TestFlight** within ~5 minutes of the workflow finishing.
-
-### Option B: Manual upload via Transporter
-1. Download the `.ipa` from the workflow artifacts.
-2. Open **Transporter** (free on the Mac App Store).
-3. Sign in with your Apple ID.
-4. Drag the `.ipa` in → Deliver.
-
-### Option C: Manual upload via Xcode
-1. Open `frontend/ios/App/App.xcworkspace` in Xcode.
-2. Window → Organizer → Archives → select the build → Distribute App →
-   App Store Connect → Upload.
+Download the verified IPA and receipt and use Transporter on a Mac with the authorized Apple account. Confirm the correct app, version and new unused build in App Store Connect before delivery. Do not submit until the owner and release operator have approved the exact artifact, verified device/review gates and confirmed the store state. Successful signing does not imply store acceptance.
 
 ## Cert rotation (every 12 months)
 
@@ -189,8 +150,6 @@ The workflow:
    the provisioning profile.
 5. Runs `xcodebuild archive` to produce a signed `.xcarchive`.
 6. Runs `xcodebuild -exportArchive` to produce the final `.ipa`.
-7. Uploads the `.ipa` as a workflow artifact (and optionally uploads to
-   TestFlight).
+7. Checks the final IPA metadata and signature, and uploads the IPA and receipt as workflow artifacts only.
 
-The workflow never logs secret values. The .p12, .p8, and .mobileprovision
-files are removed at the end of the job in a `cleanup` step.
+The workflow never logs secret values. The .p12 and .mobileprovision files are removed at the end of the job in a `cleanup` step.
