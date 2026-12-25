@@ -5,17 +5,6 @@ interface SafetyMenuProps {
   onClose: () => void;
 }
 
-interface TrustedContact {
-  id: string;
-  name: string;
-  phone: string;
-}
-
-const MOCK_CONTACTS: TrustedContact[] = [
-  { id: '1', name: 'Mom', phone: '+1 ' },
-  { id: '2', name: 'Best Friend', phone: '+1 ' },
-];
-
 const EMERGENCY_NUMBERS = [
   { name: 'Emergency Services', number: '911' },
   { name: 'National DV Hotline', number: '1-800-799-7233' },
@@ -24,7 +13,7 @@ const EMERGENCY_NUMBERS = [
 
 const SAFETY_TIPS = [
   { title: 'Meet in public', text: 'Always meet for the first time in a busy, public place. Never invite someone to your home or go to theirs on a first date.' },
-  { title: 'Tell someone', text: 'Share your date plans — who, where, when — with a trusted friend. Use the location-sharing above so someone knows where you are.' },
+  { title: 'Tell someone', text: 'Share your date plans — who, where, when — with a trusted friend. Tell them directly using your phone’s messaging or location-sharing app, and confirm they received it.' },
   { title: 'Stay sober and alert', text: 'Watch your drink being prepared and never leave it unattended. Keep your phone charged and with you.' },
   { title: 'Trust your instincts', text: 'If something feels off, leave. You never owe anyone your time. Block and report concerning behavior in the app.' },
   { title: 'Keep personal info private', text: "Don't share your home address, workplace details, or financial information until you've built real trust over time." },
@@ -32,46 +21,7 @@ const SAFETY_TIPS = [
 ];
 
 export function SafetyMenu({ onClose }: SafetyMenuProps) {
-  const [showContacts, setShowContacts] = useState(false);
-  const [selectedContacts, setSelectedContacts] = useState<Set<string>>(new Set());
-  const [locationShared, setLocationShared] = useState(false);
-  const [showShareConfirm, setShowShareConfirm] = useState(false);
   const [showTips, setShowTips] = useState(false);
-  const [locationError, setLocationError] = useState<string | null>(null);
-
-  function toggleContact(id: string) {
-    setSelectedContacts((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  async function shareLocation() {
-    if (!navigator.geolocation) {
-      setLocationError('Location not available on this device');
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        const mapsLink = `https://maps.google.com/?q=${latitude},${longitude}`;
-        const message = `Emergency: I'm sharing my location with you. My current location: ${mapsLink}`;
-
-        // In production, this would SMS contacts via backend
-        // For now, just show confirmation
-        setLocationShared(true);
-        setShowShareConfirm(true);
-        setLocationError(null);
-      },
-      (error) => {
-        if (import.meta.env.DEV) console.error('Location error:', error);
-        setLocationError('Could not get your location. Please check location permissions.');
-      }
-    );
-  }
 
   function callEmergency(number: string) {
     window.location.href = `tel:${number}`;
@@ -108,72 +58,15 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
         </div>
 
         <div className="mt-6 space-y-3">
-          {/* SOS Button */}
-          <button
-            onClick={shareLocation}
-            className="flex w-full items-center gap-4 rounded-2xl border-2 border-red-500/50 bg-red-500/10 p-4 text-left transition hover:border-red-500 hover:bg-red-500/20"
-          >
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-500">
-              <svg viewBox="0 0 24 24" className="h-7 w-7 text-white" fill="none" stroke="currentColor" strokeWidth="2">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-            </div>
-            <div>
-              <p className="font-semibold text-red-700">Share Location Now</p>
-              <p className="text-sm text-white/60">Send your location to trusted contacts</p>
-            </div>
-          </button>
-
-          {/* Trusted Contacts */}
-          <button
-            onClick={() => setShowContacts(!showContacts)}
-            className="flex w-full items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-left transition hover:bg-white/[0.06]"
-          >
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gold-400/20">
-              <svg viewBox="0 0 24 24" className="h-6 w-6 text-gold-400" fill="none" stroke="currentColor" strokeWidth="2">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-              </svg>
-            </div>
-            <div className="flex-1">
-              <p className="font-semibold text-white">Trusted Contacts</p>
-              <p className="text-sm text-white/60">Manage who sees your location</p>
-            </div>
-            <svg viewBox="0 0 24 24" className={`h-5 w-5 text-white/60 transition ${showContacts ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-
-          {showContacts && (
-            <div className="rounded-xl border border-white/10 bg-black/20 p-4">
-              <p className="mb-3 text-xs text-white/60">Select contacts to share with:</p>
-              {MOCK_CONTACTS.map((contact) => (
-                <label key={contact.id} className="flex items-center gap-3 py-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedContacts.has(contact.id)}
-                    onChange={() => toggleContact(contact.id)}
-                    className="h-5 w-5 rounded accent-gold-400"
-                  />
-                  <div>
-                    <p className="text-sm text-white">{contact.name}</p>
-                    <p className="text-xs text-white/60">{contact.phone}</p>
-                  </div>
-                </label>
-              ))}
-              {selectedContacts.size > 0 && (
-                <button
-                  onClick={shareLocation}
-                  className="mt-3 w-full rounded-lg bg-gold-400 py-2 text-sm font-semibold text-black"
-                >
-                  Share Location with {selectedContacts.size} Contact{selectedContacts.size > 1 ? 's' : ''}
-                </button>
-              )}
-            </div>
-          )}
+          <div className="rounded-2xl border border-red-500/50 bg-red-500/10 p-4" role="note">
+            <p className="font-semibold text-red-700">Share your plans with someone you trust</p>
+            <p className="mt-1 text-sm text-white/80">SIMP does not send your location or notify trusted contacts. Use your phone’s Maps or messaging app directly to share where you are, and confirm the recipient received it.</p>
+            <p className="mt-2 text-sm text-white/80">If you are in immediate danger, call your local emergency number. Do not wait for an in-app response.</p>
+          </div>
 
           {/* Emergency Numbers */}
           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-white/60">Emergency Numbers</p>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-white/60">US Emergency and Support Numbers</p>
             <div className="space-y-2">
               {EMERGENCY_NUMBERS.map((num) => (
                 <button
@@ -200,7 +93,7 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
             </div>
             <div className="flex-1">
               <p className="font-semibold text-white">Safety Tips</p>
-              <p className="text-sm text-white/60">Guidelines for safe dating</p>
+              <p className="text-sm text-white/60">Guidelines for meeting safely</p>
             </div>
             <svg viewBox="0 0 24 24" className={`h-5 w-5 text-white/60 transition-transform ${showTips ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
@@ -220,23 +113,8 @@ export function SafetyMenu({ onClose }: SafetyMenuProps) {
           )}
         </div>
 
-        {/* Location error */}
-        {locationError && (
-          <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4">
-            <p className="text-sm text-red-700">{locationError}</p>
-          </div>
-        )}
-
-        {/* Location Shared Confirmation */}
-        {showShareConfirm && locationShared && (
-          <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-            <p className="font-semibold text-emerald-700">Location shared successfully!</p>
-            <p className="mt-1 text-sm text-white/70">Your trusted contacts have been notified.</p>
-          </div>
-        )}
-
         <p className="mt-6 text-center text-xs text-white/60">
-          Your safety is paramount. All features are confidential.
+          Use the report and block tools for concerning activity. SIMP is not an emergency response service.
         </p>
       </motion.div>
     </motion.div>
