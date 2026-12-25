@@ -221,7 +221,7 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
     const fingerprint = userFingerprint(userId);
     const liveStreamIds = (
       await prisma.liveStream.findMany({
-        where: { broadcasterId: userId, status: 'LIVE' },
+        where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
         select: { id: true },
       })
     ).map((stream) => stream.id);
@@ -254,7 +254,7 @@ accountRouter.delete('/account/me', requireAuth, async (req: AuthedRequest, res,
           data: { targetFingerprint: fingerprint, targetUserId: null },
         }),
         tx.liveStream.updateMany({
-          where: { broadcasterId: userId, status: 'LIVE' },
+          where: { broadcasterId: userId, status: { in: ['PENDING', 'LIVE'] } },
           data: { status: 'ENDED', endedAt: new Date(), viewerCount: 0 },
         }),
         tx.message.updateMany({
