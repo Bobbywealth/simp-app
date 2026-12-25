@@ -14,6 +14,7 @@ type NativeInput = {
 /** The same family lock is taken by logout; an old access JWT cannot revive
  * a token once that family has been revoked. Never transfer token ownership. */
 export async function registerNativePushToken(userId: string, familyId: string | undefined, input: NativeInput) {
+  if (input.token.startsWith('webpush:')) throw new AppError('invalid_push_token', 400, 'Invalid native token.');
   if (input.expectedUserId && input.expectedUserId !== userId) throw new AppError('push_account_changed', 409, 'The active account changed.');
   if (!familyId) throw new AppError('invalid_token', 401, 'Sign in again to register this device.');
   return prisma.$transaction(async (tx) => {
