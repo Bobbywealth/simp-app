@@ -8,12 +8,25 @@ import {
   type PlanChatMessage,
 } from '../api/experiences';
 import { getRealtimeSocket } from '../lib/realtime';
+import { ApiError } from '../api/client';
+import { useAuth } from '../store/auth';
+import { memberGateEpoch, useMemberGate } from '../store/memberGate';
 
 const POLL_MS = 10_000;
+const CLOSED_MESSAGE = 'This chat is no longer open to you. Only people on the plan can participate.';
+const isAccessDenied = (error: unknown) => error instanceof ApiError && [401, 403, 404, 409, 451].includes(error.status ?? 0);
 
 /** Group chat for a plan: the host and everyone the host approved. */
 export default function PlanChat() {
   const { id } = useParams<{ id: string }>();
+  const viewerId = useAuth(state => state.user?.id);
+  const epoch = useMemberGate(state => state.epoch);
+  if (!id || !viewerId) return <p role="alert">{CLOSED_MESSAGE}</p>;
+  // Route, account and session changes discard drafts and previously authorized private content.
+  return <ScopedPlanChat key={JSON.stringify([id, viewerId, epoch])} id={id} viewerId={viewerId} epoch={epoch} />;
+}
+
+function ScopedPlanChat({ id, viewerId, epoch }: { id: string; viewerId: string; epoch: number }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('Plan chat');
   const [messages, setMessages] = useState<PlanChatMessage[]>([]);
@@ -21,6 +34,9 @@ export default function PlanChat() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [closed, setClosed] = useState(false);
+  const [connectionNotice, setConnectionNotice] = useState('');
+  const [sendNotice, setSendNotice] = useState('');
   const [composer, setComposer] = useState('');
   const [sending, setSending] = useState(false);
   const [reportTarget, setReportTarget] = useState<PlanChatMessage | null>(null);
@@ -30,6 +46,23 @@ export default function PlanChat() {
   const [reportNotice, setReportNotice] = useState('');
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
+  const activeRef = useRef(true);
+  const closedRef = useRef(false);
+  const generation = useRef(0);
+  const refreshing = useRef(false);
+  const sendInFlight = useRef(false);
+  const current = useCallback(() => activeRef.current && !closedRef.current && useAuth.getState().user?.id === viewerId && memberGateEpoch() === epoch, [viewerId, epoch]);
+  const closeChat = useCallback(() => {
+    if (!activeRef.current || closedRef.current) return;
+    closedRef.current = true; generation.current++;
+    setClosed(true); setError(CLOSED_MESSAGE); setLoading(false); setTitle('Plan chat');
+    setMessages([]); setHasMore(false); setNextCursor(null); setComposer('');
+    setReportTarget(null); setReportDetails(''); setReportNotice(''); setSendNotice(''); setConnectionNotice('');
+  }, []);
+  const handleAccessError = useCallback((cause: unknown) => {
+    if (!current() || !isAccessDenied(cause)) return false;
+    closeChat(); return true;
+  }, [current, closeChat]);
 
   const merge = useCallback((incoming: PlanChatMessage[]) => {
     setMessages((current) => {
@@ -39,44 +72,71 @@ export default function PlanChat() {
     });
   }, []);
 
-  useEffect(() => {
-    if (!id) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const [detail, chat] = await Promise.all([getExperience(id), getPlanChat(id)]);
-        if (cancelled) return;
-        setTitle(detail.title);
-        setMessages(chat.messages);
-        setHasMore(chat.hasMore);
-        setNextCursor(chat.nextCursor);
-      } catch {
-        if (!cancelled) setError('This chat is only open to people on the plan.');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id]);
+  const loadInitial = useCallback(async () => {
+    if (!current()) return;
+    const attempt = ++generation.current;
+    const valid = () => current() && generation.current === attempt;
+    setLoading(true); setError(null);
+    try {
+      const [detail, chat] = await Promise.all([getExperience(id), getPlanChat(id)]);
+      if (!valid()) return;
+      setTitle(detail.title); setMessages(chat.messages);
+      setHasMore(chat.hasMore); setNextCursor(chat.nextCursor);
+      setConnectionNotice('');
+    } catch (cause) {
+      if (!valid()) return;
+      if (!handleAccessError(cause)) setError('Could not load the chat. Check your connection and try again.');
+    } finally {
+      if (valid()) setLoading(false);
+    }
+  }, [current, id, handleAccessError]);
 
-  // Realtime when the socket is up, with a slow poll as a safety net.
   useEffect(() => {
-    if (!id || error) return;
+    activeRef.current = true;
+    void loadInitial();
+    return () => { activeRef.current = false; generation.current++; };
+  }, [loadInitial]);
+
+  const refreshNewest = useCallback(async () => {
+    if (!current() || loading || error || refreshing.current) return;
+    refreshing.current = true;
+    try {
+      const chat = await getPlanChat(id);
+      if (!current()) return;
+      merge(chat.messages);
+      setConnectionNotice('');
+    } catch (cause) {
+      if (!current()) return;
+      if (!handleAccessError(cause)) setConnectionNotice('Connection interrupted. Checking for new messages…');
+    } finally {
+      refreshing.current = false;
+    }
+  }, [current, loading, error, id, merge, handleAccessError]);
+
+  // Never trust a message body's realtime payload as proof of current access.
+  // A signal prompts an authenticated read; removal/cancellation immediately
+  // fences older reads and hides cached chat contents.
+  useEffect(() => {
     const socket = getRealtimeSocket();
-    const onMessage = (payload: { experienceId: string; message: PlanChatMessage }) => {
-      if (payload.experienceId === id) merge([payload.message]);
+    const onMessage = (payload: { experienceId?: string }) => {
+      if (payload?.experienceId === id) void refreshNewest();
+    };
+    const onRevoked = (payload: { experienceId?: string }) => {
+      if (payload?.experienceId === id && current()) closeChat();
     };
     socket.on('plan:message', onMessage);
-    const timer = window.setInterval(() => {
-      void getPlanChat(id).then((chat) => merge(chat.messages)).catch(() => undefined);
-    }, POLL_MS);
+    socket.on('plan:changed', onMessage);
+    socket.on('experience:removed', onRevoked);
+    socket.on('experience:cancelled', onRevoked);
+    const timer = window.setInterval(() => void refreshNewest(), POLL_MS);
     return () => {
       socket.off('plan:message', onMessage);
+      socket.off('plan:changed', onMessage);
+      socket.off('experience:removed', onRevoked);
+      socket.off('experience:cancelled', onRevoked);
       window.clearInterval(timer);
     };
-  }, [id, error, merge]);
+  }, [id, closeChat, current, refreshNewest]);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -84,41 +144,44 @@ export default function PlanChat() {
   }, [messages]);
 
   async function loadOlder() {
-    if (!id || !nextCursor) return;
-    const chat = await getPlanChat(id, nextCursor).catch(() => null);
-    if (!chat) return;
-    stickRef.current = false;
-    merge(chat.messages);
-    setHasMore(chat.hasMore);
-    setNextCursor(chat.nextCursor);
+    if (!current() || !nextCursor) return;
+    try {
+      const chat = await getPlanChat(id, nextCursor);
+      if (!current()) return;
+      stickRef.current = false;
+      merge(chat.messages); setHasMore(chat.hasMore); setNextCursor(chat.nextCursor);
+    } catch (cause) {
+      if (current() && !handleAccessError(cause)) setConnectionNotice('Earlier messages could not load. Try again.');
+    }
   }
 
   async function onSend(e: FormEvent) {
     e.preventDefault();
     const body = composer.trim();
-    if (!id || !body || sending) return;
-    setSending(true);
+    if (!current() || !body || sendInFlight.current) return;
+    sendInFlight.current = true;
+    setSending(true); setSendNotice('');
     try {
       const res = await sendPlanChat(id, body);
-      setComposer('');
-      stickRef.current = true;
-      merge([res.message]);
-    } catch {
-      window.alert('Message not sent. Try again.');
+      if (!current()) return;
+      setComposer(''); stickRef.current = true; merge([res.message]);
+    } catch (cause) {
+      if (current() && !handleAccessError(cause)) setSendNotice('Message not confirmed. Check the chat before retrying.');
     } finally {
-      setSending(false);
+      sendInFlight.current = false;
+      if (current()) setSending(false);
     }
   }
 
   async function submitReport(e: FormEvent) {
     e.preventDefault();
-    if (!id || !reportTarget || reporting) return;
+    if (!current() || !reportTarget || reporting) return;
     setReporting(true); setReportNotice('');
     try {
       await reportPlanMessage(id, reportTarget.id, reportCategory, reportDetails.trim() || undefined);
-      setReportTarget(null); setReportDetails(''); setReportNotice('Report submitted for review.');
-    } catch { setReportNotice('Report could not be submitted. Please try again.'); }
-    finally { setReporting(false); }
+      if (current()) { setReportTarget(null); setReportDetails(''); setReportNotice('Report submitted for review.'); }
+    } catch { if (current()) setReportNotice('Report could not be submitted. Please try again.'); }
+    finally { if (current()) setReporting(false); }
   }
 
   return (
@@ -138,7 +201,7 @@ export default function PlanChat() {
       </header>
 
       {loading && <p className="p-8 text-center text-sm text-white/60">Loading…</p>}
-      {error && !loading && <p role="alert" className="p-8 text-center text-sm text-white/60">{error}</p>}
+      {error && !loading && <div className="p-8 text-center text-sm text-white/60"><p role="alert">{error}</p>{!closed && <button type="button" className="mt-4 min-h-11 underline" onClick={() => void loadInitial()}>Try again</button>}</div>}
 
       {!loading && !error && (
         <>
@@ -172,6 +235,8 @@ export default function PlanChat() {
             ))}
           </div>
 
+          {connectionNotice && <p role="status" className="px-4 py-2 text-sm text-white/80">{connectionNotice}</p>}
+          {sendNotice && <p role="status" className="px-4 py-2 text-sm text-white/80">{sendNotice}</p>}
           {reportNotice && <p role="status" className="px-4 py-2 text-sm text-white/80">{reportNotice}</p>}
           {reportTarget && <form onSubmit={submitReport} className="relative z-20 border-t border-white/10 p-4 space-y-2" aria-label="Report group chat message">
             <p className="font-semibold">Report message from {reportTarget.senderName ?? 'Guest'}</p>
