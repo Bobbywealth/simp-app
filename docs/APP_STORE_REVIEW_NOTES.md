@@ -1,101 +1,36 @@
-# App Review Notes — SIMP
+# SIMP App Review notes — draft and acceptance checklist
 
-This is the text to paste into App Store Connect → SIMP → App Review → Notes when submitting for review. Apple reviewers read these before testing.
+Do not submit automatically. Apple rejected SIMP in October 2026 on the differentiation question; the owner reported it appeared too similar to existing dating apps. Confirm the exact notice and submitted binary in App Store Connect. Apple's current [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/) 4.3(b) require a meaningfully different or improved dating experience, and 2.1 requires functional reviewer access.
 
-## Review notes (paste verbatim)
+## Proposed notes for Apple (after verification)
 
-```
 Hello App Review team,
 
-Thank you for reviewing SIMP. Below is everything you need to verify the app end-to-end.
+SIMP is a plans-first dating app for adults. Rather than asking people to swipe and figure out what to do afterward, the main Plans area lets members choose an upcoming shared experience or host one. A host reviews requests and approves guests. Approved participants can access private logistics and group chat. After a plan's scheduled start, the private See Again feature lets participants independently express interest in another participant; when both select each other, it creates a match.
 
-DEMO ACCOUNT (no signup required — please use this to skip onboarding)
-Username: review@sim-p.app
-Password: <stored in App Store Connect Notes field only — DO NOT commit>
+Please start with Plans, open a review fixture, request a spot, and view its status under My Plans. Once an approved fixture is provided, inspect the private group chat and logistics. A controlled post-plan fixture demonstrates private mutual See Again. Direct messaging for existing matches remains available. New connections are based on shared plans and private mutual See Again; the profile-swiping feature is retired for every member and old clients cannot create new swipe records.
 
-This account is fully set up: profile complete, age-verified, 1 verified badge, several messages already in the inbox. Please use it instead of creating a new account so you can see the full app quickly.
+The app uses adult account requirements, verified email, approved public profile photos, current legal confirmations and a complete profile before member interactions. Account safety features include reporting, blocking, signing out and requesting account deletion in Settings. There are no paid app subscriptions or in-app purchases.
 
-APP OVERVIEW
-SIMP is a dating, messaging, and live-streaming app for adults 18+. It is built as a PWA wrapped in a Capacitor native shell so we can ship the same product to iOS, Android, and web. The native shell uses WKWebView (no UIWebView) and APNs for push notifications. All network calls are TLS 1.2+. SIMP is fully free — there are no subscriptions, no in-app purchases, and no StoreKit IAP integration in this build.
+Reviewer credentials are supplied in App Store Connect's private sign-in fields. Review fixture content is synthetic and segregated from normal members. Use only the exact fixture IDs and steps separately supplied once the review environment has been tested.
 
-AGE GATING
-SIMP enforces 18+ at signup. We collect a date of birth AND a self-attested age confirmation timestamp. Users under 18 cannot proceed. Reviewers can verify by tapping any "Create account" path.
+Privacy https://mysimp.com/privacy/
+Safety https://mysimp.com/safety/
+Support https://mysimp.com/support/
 
-VERIFICATION
-SIMP offers two-tier verification: photo-only (a moderator reviews profile photos for plausibility) and photo+ID (a moderator reviews a selfie against the user's profile photos). The ID image and selfie are permanently deleted after review and never stored.
+## Required reviewer readiness — presently NOT certified
 
-SIGN IN WITH APPLE
-We have implemented Sign in with Apple as required by guideline 4.8 (any app offering a third-party login must offer Sign in with Apple). Tap "Sign in with Apple" on the login or signup screen. The identity token is verified server-side against Apple's published JWKS (audience = our App ID).
+- [ ] Privately rotate the reserved reviewer credential, verify successful sign-in to the exact signed build, and ensure backend access remains enabled throughout review. No passwords in source or screenshots.
+- [ ] Prepare a controlled, clearly marked review-audience host and guest workflow with an upcoming plan, pending and approved requests, and a past scheduled plan eligible for See Again. Existing reserved reviewer account alone does not demonstrate both sides; do not assume a second usable account or approval fixture exists.
+- [ ] Show host publish → request → host approve → guest confirmation → venue visibility/group chat. Pending users must not receive private logistics. Exercise cancellation/withdraw, block and report, and account restrictions.
+- [ ] Confirm old Discover and Explore links land on Plans, no new swipe controls appear, and old client swipe POST receives 410 without creating any record. Existing matches/chat and account safety remain accessible.
+- [ ] Demonstrate mutual See Again with two eligible synthetic participants, no claim of verified physical attendance, no automatic match from one-sided interest.
+- [ ] Confirm review IDs, user steps, expected UI and actual outcome. Keep sample content isolated from ordinary users and do not send test notifications to real members.
+- [ ] Verify sign-in with Apple on a physical iPhone if enabled, native notifications if enabled, live video/audio and permission handling if enabled, and account deletion. Do not claim provider delivery or device tests before observing them.
+- [ ] Capture actual device screenshots emphasizing Plans, My Plans, approval, private coordination, See Again and reporting/settings. Do not use fictitious user activity or hidden reviewer-only bypass.
+- [ ] Verify support/safety/privacy/terms links, actual privacy labels and current age rating. Do not promise moderation response times or identity verification beyond actual documented operations.
+- [ ] Record exact commit, signed build version, native OS/device and test outcome. Verify App Store Connect/TestFlight upload before any submission.
 
-ACCOUNT DELETION
-Per guideline 5.1.1(v), users can delete their account from Settings → Privacy → Delete account. They must type "DELETE" to confirm. Deletion completes within 30 days. Hard-deletion is performed by the backend; backups rotate within 90 days. We retain anonymized moderation records (no PII) to prevent ban-evasion.
+## Current signed-artifact evidence
 
-PRICING
-SIMP is fully free. There are no subscriptions, no SIMP+ tier, and no IAP products. The app uses no StoreKit billing code in this build — there is nothing to test or restore in the Apple sandbox for IAP.
-
-REPORTING & BLOCKING
-Every profile has a Report and Block action. Reports go to a human moderator queue and are reviewed within 24 hours. Block prevents the user from seeing your profile, messaging you, or appearing in your discovery.
-
-PRIVACY POLICY & EULA
-Privacy Policy: https://mysimp.com/privacy/
-Support: https://mysimp.com/support/
-Safety Center: https://mysimp.com/safety/
-
-DATA COLLECTION
-We do not sell user data. We do not use third-party tracking SDKs. We do not request IDFA (so App Tracking Transparency prompt is not shown). The only data linked to user identity is what App Store Connect's Privacy Nutrition Labels describe. Full inventory in docs/APP_STORE_PRIVACY_NUTRITION_LABELS.md.
-
-LIVE STREAMING
-SIMP supports live streaming via WebRTC. TURN relay uses Twilio's NTS service (Network Traversal Service). Cross-NAT connectivity is handled by TURN; same-network users use STUN. Reviewers can tap the Live tab to view public streams. Broadcasting is available to all verified users.
-
-NOTIFICATIONS
-Push notifications use APNs. We request permission via a soft-prompt in onboarding. Reviewers should approve notifications to see push messages (or skip — the app works without them).
-
-TESTING NOTES
-- iOS minimum version: 16.0
-- We test on iPhone 15 Pro Max and iPhone SE (3rd gen) simulators
-- The Capacitor native shell is built from the same codebase as the PWA — no separate iOS-only features
-- WebRTC live streaming is best on WiFi but works on cellular
-
-QUESTIONS
-If you need anything during review, contact Bobby at appstore@sim-p.app or via App Store Connect's resolution center. We typically reply within 4 hours during weekdays.
-
-Thank you for your time and your review.
-— Keenan, MySimp LLC
-```
-
-## Field-by-field checklist before submitting
-
-- [ ] Demo account credentials are set in App Store Connect → App Review → Notes (replace the placeholder above)
-- [ ] Sign-in required toggle is set to "Yes" and demo account is provided
-- [ ] App Review contact info (`appstore@sim-p.app`) is configured
-- [ ] Privacy Policy URL is reachable (`/privacy/`)
-- [ ] Support URL is reachable (`/support/`)
-- [ ] Marketing URL is reachable (optional)
-- [ ] All required screenshots uploaded for each device class
-- [ ] Age rating questionnaire completed
-- [ ] App Privacy questionnaire completed
-- [ ] Export compliance (encryption) answered
-- [ ] Content rights answered
-- [ ] Pricing and availability configured (all territories)
-- [ ] First-time subscriber promo pricing set (optional but recommended)
-- [ ] TestFlight beta testing info filled (if applicable)
-- [ ] Internal testing notes filled (if applicable)
-
-## Common review rejection reasons to pre-empt
-
-| Reason | How we pre-empt |
-|---|---|
-| Guideline 4.8 — Sign in with Apple missing | Implemented and verified; demo account supports Apple login |
-| Guideline 5.1.1(v) — Account deletion missing | Implemented in app + backend; demo confirms |
-| Guideline 2.1 — App completeness | All flows functional; demo account has populated data |
-| Guideline 4.0 — Spam/minimum functionality | SIMP is not a wrapper; has full dating, messaging, live, safety |
-| Guideline 1.4.3 — Dating app requires 17+ + reporting/blocking | Both implemented and verified |
-| Guideline 5.1.1 — Privacy policy URL | https://mysimp.com/privacy/ |
-| Guideline 2.3 — Accurate metadata | Names, screenshots, descriptions all real and accurate |
-| Guideline 3.1 — IAP for digital content | N/A — SIMP is fully free, no IAP. The App Store listing price is Free. |
-| Tracking / ATT | We don't track; ATT prompt not shown |
-| App is just a web wrapper | Capacitor + WKWebView + APNs + native biometric login (capability) |
-
-## Review SLA expectation
-
-Apple's standard review SLA is 24-48 hours. If rejected, we have 90 days to address and resubmit. The most common fix is a screenshot or metadata update (24 hours).
+The previously successful signed iOS workflow (commit `70e068931ac6a7b6e21eb7c5e28d7c5eca40b042`, [run 50965971696](https://github.com/Bobbywealth/simp-app/actions/runs/50965971696)) exported an artifact. TestFlight upload was skipped; it is not evidence of a device install, accepted review, or current implementation. Do not assume Apple has received the post-October plans-first product or the current fixes. See the release checklist.
