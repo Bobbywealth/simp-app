@@ -4,16 +4,16 @@ const f = vi.hoisted(() => ({
   env: { FIREBASE_SERVICE_ACCOUNT_JSON: '', VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '', VAPID_SUBJECT: 'mailto:test@example.invalid' },
   getApps: vi.fn(() => []), init: vi.fn(), cert: vi.fn(),
   send: vi.fn(), webSend: vi.fn(), webConfig: vi.fn(),
-  findMany: vi.fn(), updateMany: vi.fn(), error: vi.fn(), warn: vi.fn(),
+  findMany: vi.fn(), sessions: vi.fn(), updateMany: vi.fn(), error: vi.fn(), warn: vi.fn(),
 }));
 vi.mock('../src/config/env.js', () => ({ env: f.env }));
-vi.mock('../src/config/db.js', () => ({ prisma: { pushToken: { findMany: f.findMany, updateMany: f.updateMany } } }));
+vi.mock('../src/config/db.js', () => ({ prisma: { pushToken: { findMany: f.findMany, updateMany: f.updateMany }, refreshToken: { findMany: f.sessions } } }));
 vi.mock('../src/utils/logger.js', () => ({ logger: { error: f.error, warn: f.warn } }));
 vi.mock('firebase-admin/app', () => ({ cert: f.cert, initializeApp: f.init, getApps: f.getApps }));
 vi.mock('firebase-admin/messaging', () => ({ getMessaging: () => ({ send: f.send }) }));
 vi.mock('web-push', () => ({ default: { setVapidDetails: f.webConfig, sendNotification: f.webSend } }));
-const ios = { id: 'ios', platform: 'IOS', token: 'fake-token', endpoint: null, subscription: null };
-const web = { id: 'web', platform: 'WEB', token: 'fake-web', endpoint: 'https://example.invalid', subscription: {} };
+const ios = { id: 'ios', platform: 'IOS', token: 'fake-token', deviceId: 'synthetic-device', endpoint: null, subscription: null };
+const web = { id: 'web', platform: 'WEB', token: 'fake-web', deviceId: null, endpoint: 'https://example.invalid', subscription: {} };
 const payload = { title: 'Synthetic test', body: 'Synthetic test' };
 
 beforeEach(() => {
@@ -24,6 +24,7 @@ beforeEach(() => {
   f.env.VAPID_PUBLIC_KEY = '';
   f.env.VAPID_PRIVATE_KEY = '';
   f.findMany.mockResolvedValue([ios, web]);
+  f.sessions.mockResolvedValue([{ deviceId: 'synthetic-device', platform: 'IOS' }]);
 });
 
 async function service() { return import('../src/services/push.service.js'); }
@@ -61,4 +62,23 @@ it('deactivates only a definitively gone token, not transient delivery failures'
   expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 0 });
   expect(f.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['ios'] } }, data: { active: false } });
   expect(f.warn).toHaveBeenCalledWith({ event: 'push_delivery_failed', provider: 'webpush', status: 503 });
+});
+
+it('never sends native push to a legacy token without a bound device or to an expired/remote-revoked session', async () => {
+  f.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{}';
+  f.env.VAPID_PUBLIC_KEY = 'test'; f.env.VAPID_PRIVATE_KEY = 'test';
+  f.findMany.mockResolvedValue([ios, { ...ios, id: 'legacy', deviceId: null }, web]);
+  f.sessions.mockResolvedValue([]);
+  expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 1 });
+  expect(f.sessions).toHaveBeenCalledWith({ where: expect.objectContaining({ userId: 'fake-user', revokedAt: null, expiresAt: { gt: expect.any(Date) }, deviceId: { not: null } }), select: { deviceId: true, platform: true } });
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.webSend).toHaveBeenCalledOnce();
+  expect(f.updateMany).not.toHaveBeenCalled();
+});
+it('never sends a native token when only another device/platform session is active', async () => {
+  f.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{}';
+  f.sessions.mockResolvedValue([{ deviceId: 'different-device', platform: 'IOS' }, { deviceId: 'synthetic-device', platform: 'ANDROID' }]);
+  expect(await (await service()).sendPushToUser('fake-user', payload)).toEqual({ configured: true, sent: 0 });
+  expect(f.send).not.toHaveBeenCalled();
+  expect(f.updateMany).not.toHaveBeenCalled();
 });
