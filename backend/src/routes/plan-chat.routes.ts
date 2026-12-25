@@ -5,6 +5,7 @@ import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
 import { eligibleMemberIds, counterpartEligible, type MemberContext } from '../services/member-eligibility.service.js';
+import { sanitizeMessage } from '../utils/sanitize.js';
 import { AppError } from '../utils/errors.js';
 import { getRealtimeServer } from '../sockets/realtime.js';
 
@@ -87,7 +88,7 @@ planChatRouter.get('/experiences/:id/chat', requireAuth, requireMemberEligibilit
         senderId: m.senderId,
         senderName: cards.get(m.senderId)?.displayName ?? null,
         senderPhotoUrl: cards.get(m.senderId)?.photoUrl ?? null,
-        body: m.body,
+        body: sanitizeMessage(m.body),
         createdAt: m.createdAt,
         mine: m.senderId === me,
       })),
@@ -105,9 +106,11 @@ planChatRouter.post('/experiences/:id/chat', requireAuth, requireMemberEligibili
     const me = req.userId!;
     const input = bodySchema.parse(req.body);
     const experience = await requireParticipant(experienceId, me, memberContext(req));
+    const body = sanitizeMessage(input.body).trim();
+    if (!body) throw new AppError('empty_message', 400, 'Enter a message.');
 
     const message = await prisma.planMessage.create({
-      data: { experienceId, senderId: me, body: input.body },
+      data: { experienceId, senderId: me, body },
     });
     const [card] = [(await senderCards([me])).get(me)];
 
@@ -130,6 +133,44 @@ planChatRouter.post('/experiences/:id/chat', requireAuth, requireMemberEligibili
       getRealtimeServer()?.to(`user:${userId}`).emit('plan:message', { experienceId, message: { ...payload, mine: false } });
     }
     res.status(201).json({ message: { ...payload, mine: true } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Report a specific group-chat message to the existing moderation queue. The
+// server binds the report to the stored message/sender, not client allegations.
+const planReportSchema = z.object({
+  category: z.enum(['HARASSMENT','HATE_SPEECH','SCAM','INAPPROPRIATE_SEXUAL_CONTENT','UNDERAGE_USER','THREAT_VIOLENCE','SPAM','OTHER']),
+  details: z.string().trim().max(1000).optional(),
+});
+planChatRouter.post('/experiences/:id/chat/:messageId/report', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const experienceId = z.string().min(1).parse(req.params.id);
+    const messageId = z.string().min(1).parse(req.params.messageId);
+    const me = req.userId!;
+    const input = planReportSchema.parse(req.body);
+    // Reporting is a safety escape, not an interaction; retain it after loss
+    // of onboarding or counterpart eligibility, blocking, or plan cancellation.
+    // Caller must still be the host or an approved guest; no chat data is returned.
+    const plan = await prisma.experience.findUnique({ where: { id: experienceId }, select: { hostId: true } });
+    if (!plan) throw new AppError('experience_not_found', 404, 'Plan not found.');
+    if (plan.hostId !== me && !(await prisma.experienceRequest.findFirst({ where: { experienceId, requesterId: me, status: 'APPROVED' }, select: { id: true } }))) {
+      throw new AppError('not_on_this_plan', 403, 'Only people on this plan can report a message.');
+    }
+    const message = await prisma.planMessage.findFirst({ where: { id: messageId, experienceId }, select: { id: true, senderId: true, body: true } });
+    if (!message || message.senderId === me) throw new AppError('message_not_found', 404, 'Message not found.');
+    const contextKey = `plan-message:${message.id}:${input.category}`;
+    const report = await prisma.report.upsert({
+      where: { reporterId_contextKey: { reporterId: me, contextKey } },
+      update: {},
+      create: {
+        reporterId: me, reportedId: message.senderId, experienceId,
+        category: input.category, reason: 'Group chat message', contextKey,
+        details: `Message ID: ${message.id}\nMessage: ${sanitizeMessage(message.body).slice(0, 1000)}${input.details ? `\nReported details: ${sanitizeMessage(input.details)}` : ''}`,
+      },
+    });
+    res.status(201).json({ reportId: report.id });
   } catch (error) {
     next(error);
   }

@@ -290,8 +290,18 @@ adminOperationsRouter.patch("/admin/photos/:id/approve", async (req: AuthedReque
 // Conversation context for a report (both parties, last 50 messages). Access is logged.
 adminOperationsRouter.get("/admin/reports/:id/messages", async (req: AuthedRequest, res, next) => {
   try {
-    const report = await prisma.report.findUnique({ where: { id: req.params.id }, select: { id: true, reporterId: true, reportedId: true } });
+    const report = await prisma.report.findUnique({ where: { id: req.params.id }, select: { id: true, reporterId: true, reportedId: true, experienceId: true, contextKey: true } });
     if (!report) throw new AppError("report_not_found", 404, "Report not found.");
+    if (report.contextKey?.startsWith("plan-message:")) {
+      logger.info({ event: "admin_report_evidence_viewed", moderatorId: req.userId, reportId: report.id });
+      const messageId = report.contextKey.split(":")[1];
+      if (!report.experienceId || !report.reportedId || !messageId) return res.json({ items: [], note: "See preserved message evidence on this report." });
+      const message = await prisma.planMessage.findFirst({
+        where: { id: messageId, experienceId: report.experienceId, senderId: report.reportedId },
+        select: { id: true, senderId: true, body: true, createdAt: true },
+      });
+      return res.json({ items: message ? [message] : [], note: "See preserved message evidence on this report." });
+    }
     if (!report.reporterId || !report.reportedId)
       return res.json({ items: [], note: "One account was deleted; messages are not retained." });
     const [a, b] = [report.reporterId, report.reportedId].sort();

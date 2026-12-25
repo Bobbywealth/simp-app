@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { publicMessage } from '../services/member-media.js';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
@@ -100,7 +101,7 @@ matchesRouter.get('/matches', requireAuth, requireMemberEligibility, async (req:
             metAt: match.experienceId && experienceTitles.has(match.experienceId)
               ? { experienceId: match.experienceId, title: experienceTitles.get(match.experienceId)! }
               : null,
-            latestMessage: match.conversation?.messages[0] ?? null,
+            latestMessage: match.conversation?.messages[0] ? publicMessage(match.conversation.messages[0]) : null,
             unreadCount: match.conversation?._count.messages ?? 0,
           },
         ];

@@ -15,6 +15,8 @@ export default defineConfig({
   plugins: [
     react(),
     sentryVitePlugin({
+      telemetry: false,
+      disable: !process.env.SENTRY_AUTH_TOKEN,
       org: 'your-org',
       project: 'simp-frontend',
       authToken: process.env.SENTRY_AUTH_TOKEN,

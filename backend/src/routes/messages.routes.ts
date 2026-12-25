@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/db.js';
+import { publicMessage } from '../services/member-media.js';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
 import { requireMemberEligibility, memberContext } from '../middleware/member-eligibility.js';
@@ -89,12 +90,12 @@ messagesRouter.get('/conversations', requireAuth, requireMemberEligibility, asyn
           },
           latestMessage: conversation.messages[0]
             ? {
-                ...conversation.messages[0],
+                ...publicMessage(conversation.messages[0]),
                 body:
                   conversation.messages[0].sender.status === 'DELETED' ||
                   conversation.messages[0].sender.deletedAt
                     ? '[Deleted]'
-                    : conversation.messages[0].body,
+                    : publicMessage(conversation.messages[0]).body,
               }
             : null,
           unreadCount: conversation._count.messages,
@@ -190,8 +191,8 @@ messagesRouter.get('/conversations/:id/messages', requireAuth, requireMemberElig
     const page = hasMore ? rows.slice(0, limit) : rows;
     res.json({
       messages: [...page].reverse().map((msg) => ({
-        ...msg,
-        body: msg.sender.status === 'DELETED' || msg.sender.deletedAt ? '[Deleted]' : msg.body,
+        ...publicMessage(msg),
+        body: msg.sender.status === 'DELETED' || msg.sender.deletedAt ? '[Deleted]' : publicMessage(msg).body,
       })),
       nextCursor: hasMore ? page.at(-1)?.id ?? null : null,
       hasMore,
@@ -273,7 +274,7 @@ messagesRouter.get('/messages/:id', requireAuth, requireMemberEligibility, async
       throw new AppError('message_not_found', 404, 'Message not found.');
     }
     await prisma.$transaction((tx) => authorizeConversation(tx, message.conversationId, req.userId!));
-    res.json(message);
+    res.json(publicMessage(message));
   } catch (error) {
     next(error);
   }

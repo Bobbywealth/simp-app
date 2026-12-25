@@ -11,6 +11,11 @@ export type ExperienceCategory =
   | 'VIP'
   | 'OTHER';
 
+// Client defense-in-depth: never render arbitrary legacy cover URLs, even if an old cached API responds.
+const safeCover = <T extends { imageUrl: string | null }>(row: T): T => ({
+  ...row, imageUrl: row.imageUrl === 'https://mysimp.com/landing/rooftop-dinner.png' ? row.imageUrl : null,
+});
+
 export type ExperienceStatus = 'OPEN' | 'FULL' | 'CANCELLED' | 'COMPLETED';
 
 export type ExperienceRequestStatus = 'PENDING' | 'APPROVED' | 'DECLINED' | 'CANCELLED';
@@ -131,16 +136,16 @@ export function listExperiences(params: ListExperiencesParams = {}) {
   const qs = search.toString();
   return apiFetch<{ experiences: Experience[]; nextCursor: string | null; hasMore: boolean }>(
     `/experiences${qs ? `?${qs}` : ''}`,
-  );
+  ).then((r) => ({ ...r, experiences: r.experiences.map(safeCover) }));
 }
 
 export type SafetyExperience = Pick<Experience, 'id' | 'title' | 'category' | 'city' | 'startsAt' | 'status'> & { isActive: boolean };
 export function getMyExperiences(role: 'hosted' | 'joined') {
-  return apiFetch<{ experiences: Experience[]; safetyOnly?: false } | { experiences: SafetyExperience[]; safetyOnly: true }>(`/experiences/mine?role=${role}`);
+  return apiFetch<{ experiences: Experience[]; safetyOnly?: false } | { experiences: SafetyExperience[]; safetyOnly: true }>(`/experiences/mine?role=${role}`).then((r) => r.safetyOnly ? r : { ...r, experiences: r.experiences.map(safeCover) });
 }
 
 export function getExperience(id: string) {
-  return apiFetch<ExperienceDetail>(`/experiences/${id}`);
+  return apiFetch<ExperienceDetail>(`/experiences/${id}`).then(safeCover);
 }
 
 export function updateExperience(id: string, patch: UpdateExperienceInput) {
@@ -225,5 +230,17 @@ export function sendPlanChat(experienceId: string, body: string) {
   return apiFetch<{ message: PlanChatMessage }>(`/experiences/${experienceId}/chat`, {
     method: 'POST',
     body: JSON.stringify({ body }),
+  });
+}
+
+export const PLAN_REPORT_CATEGORIES = [
+  ['HARASSMENT', 'Harassment'], ['HATE_SPEECH', 'Hate speech'], ['SCAM', 'Scam'],
+  ['INAPPROPRIATE_SEXUAL_CONTENT', 'Inappropriate content'], ['UNDERAGE_USER', 'Underage user'],
+  ['THREAT_VIOLENCE', 'Threat or violence'], ['SPAM', 'Spam'], ['OTHER', 'Other'],
+] as const;
+export type PlanReportCategory = typeof PLAN_REPORT_CATEGORIES[number][0];
+export function reportPlanMessage(experienceId: string, messageId: string, category: PlanReportCategory, details?: string) {
+  return apiFetch<{ reportId: string }>(`/experiences/${encodeURIComponent(experienceId)}/chat/${encodeURIComponent(messageId)}/report`, {
+    method: 'POST', body: JSON.stringify({ category, details }),
   });
 }

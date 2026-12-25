@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { NotificationType } from '@prisma/client';
+import { isTrustedExperienceCover, publicExperience } from '../services/member-media.js';
 import { publicPhotoWhere } from '../services/photo-visibility.js';
 import { prisma } from '../config/db.js';
 import { requireAuth, requireRole, type AuthedRequest } from '../middleware/auth.js';
@@ -124,7 +125,7 @@ experiencesRouter.get('/experiences', requireAuth, requireMemberEligibility, asy
     const counts = await approvedCountsByExperience(page.map((r) => r.id));
     const eligible = await eligibleMemberIds(page.map((r) => r.hostId), memberContext(req), memberContext(req).email);
     const experiences = page.filter((r) => eligible.has(r.hostId)).map(({ host, ...r }) => ({
-      ...r,
+      ...publicExperience(r),
       venue: null,
       logistics: null,
       isDemo: isDemoAccount(host.email),
@@ -179,7 +180,7 @@ experiencesRouter.get('/experiences/mine', requireAuth, async (req: AuthedReques
     const counts = await approvedCountsByExperience(visible.map((r) => r.id));
     res.json({
       experiences: visible.map((r) => ({
-        ...r,
+        ...publicExperience(r),
         host: shapeHost(r.host),
         approvedCount: counts.get(r.id) ?? 0,
       })),
@@ -202,7 +203,7 @@ const createExperienceSchema = z.object({
   priceCents: z.number().int().min(0).optional(),
   currency: z.string().regex(/^[A-Z]{3}$/).default('USD'),
   capacity: z.number().int().min(2).max(50),
-  imageUrl: z.string().url().max(2000).optional(),
+  imageUrl: z.string().refine(isTrustedExperienceCover, 'Choose a SIMP cover image.').optional(),
   venue: z.string().trim().min(2).max(200).optional(),
   logistics: z.string().trim().max(2000).optional(),
 });
@@ -243,7 +244,7 @@ experiencesRouter.post('/experiences', requireAuth, requireMemberEligibility, as
         ...({ venue: input.venue, logistics: input.logistics } as object),
       } as Parameters<typeof prisma.experience.create>[0]['data'],
     });
-    res.status(201).json(experience);
+    res.status(201).json(publicExperience(experience));
   } catch (error) {
     next(error);
   }
@@ -358,7 +359,7 @@ experiencesRouter.get('/experiences/:id', requireAuth, requireMemberEligibility,
       plan = { people, seeAgain: { ...win, mine: mine.map((m) => m.toUserId) } };
     }
     res.json({
-      ...experience,
+      ...publicExperience(experience),
       isDemo: isDemoAccount(experience.host.email),
       plan,
       venue: isHost || myRequest?.status === 'APPROVED' ? experience.venue : null,
@@ -383,7 +384,7 @@ const updateExperienceSchema = z
     description: z.string().trim().max(2000).nullable().optional(),
     startsAt: z.string().datetime().optional(),
     capacity: z.number().int().min(2).max(50).optional(),
-    imageUrl: z.string().url().max(2000).nullable().optional(),
+    imageUrl: z.string().refine(isTrustedExperienceCover, 'Choose a SIMP cover image.').nullable().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: 'Provide at least one field to update.' });
 
@@ -436,7 +437,7 @@ experiencesRouter.patch('/experiences/:id', requireAuth, requireMemberEligibilit
         updated.status = 'OPEN';
       }
     }
-    res.json(updated);
+    res.json(publicExperience(updated));
   } catch (error) {
     next(error);
   }
@@ -478,7 +479,7 @@ experiencesRouter.post('/experiences/:id/cancel', requireAuth, async (req: Authe
       });
     }
 
-    res.json(updated);
+    res.json(publicExperience(updated));
   } catch (error) {
     next(error);
   }
@@ -1002,7 +1003,7 @@ experiencesRouter.post(
           provider: z.string().trim().max(160).optional(),
           capacity: z.number().int().min(1).optional(),
           bookingUrl: z.string().url().optional(),
-          imageUrl: z.string().url().optional(),
+          imageUrl: z.string().refine(isTrustedExperienceCover, 'Choose a SIMP cover image.').optional(),
           isActive: z.boolean().default(false),
         })
         .parse(req.body);
@@ -1015,7 +1016,7 @@ experiencesRouter.post(
           startsAt: input.startsAt ? new Date(input.startsAt) : null,
         },
       });
-      res.status(201).json(experience);
+      res.status(201).json(publicExperience(experience));
     } catch (error) {
       next(error);
     }
