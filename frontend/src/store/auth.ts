@@ -3,6 +3,7 @@ import type { UserResponse } from '../types';
 import { ApiError, getAccessToken, loadTokens, refreshAccessToken, setTokens } from '../api/client';
 import { logout as apiLogout, me } from '../api/auth';
 import { memberGateEpoch } from './memberGate';
+import { clearWebPushSession } from '../api/notifications';
 import { clearNativePushSession } from '../capacitor';
 import { setSentryUser } from '../lib/sentry';
 
@@ -27,7 +28,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
   setUser: (user) => {
     const previous = get().user;
-    if (previous && previous.id !== user?.id) void clearNativePushSession();
+    if (previous && previous.id !== user?.id) { void clearNativePushSession(); void clearWebPushSession(); }
     setSentryUser(user?.id ?? null);
     set({ user, ready: true });
   },
@@ -39,6 +40,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       await loadTokens();
       if (!getAccessToken() && !(await refreshAccessToken())) {
         void clearNativePushSession();
+        void clearWebPushSession();
         set({ user: null, ready: true });
         return;
       }
@@ -65,6 +67,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       if (epoch !== memberGateEpoch()) return;
       if (error instanceof ApiError && error.status === 401) {
         void clearNativePushSession();
+        void clearWebPushSession();
         setSentryUser(null);
         set({ user: null });
       }
@@ -76,6 +79,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     set({ loggingOut: true });
     // Invalidate registration callbacks synchronously before revoking the session.
     void clearNativePushSession();
+    void clearWebPushSession();
     try {
       await apiLogout().catch(() => setTokens(null, null));
     } finally {
