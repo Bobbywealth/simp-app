@@ -163,27 +163,62 @@ experiencesRouter.get('/experiences/mine', requireAuth, async (req: AuthedReques
       });
       return res.json({ experiences: rows, safetyOnly: true });
     }
-    const rows =
-      input.role === 'hosted'
-        ? await prisma.experience.findMany({
-            where: { hostId: me },
-            include: { host: { select: hostSelect } },
-            orderBy: { createdAt: 'desc' },
-          })
-        : await prisma.experience.findMany({
-            where: { requests: { some: { requesterId: me, status: 'APPROVED' } }, host: eligibleMemberWhere(context, context.email) },
-            include: { host: { select: hostSelect } },
-            orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-          });
+    // Joined plans include the caller's own pending requests, not just approvals.
+    // Exclude blocked hosts exactly as browsing/detail does; only the caller's
+    // request status is projected. Pending rows never reveal private logistics.
+    const blocks = await prisma.block.findMany({
+      where: { OR: [{ blockerId: me }, { blockedId: me }] },
+      select: { blockerId: true, blockedId: true },
+    });
+    const blockedIds = [...new Set(blocks.map((b) => b.blockerId === me ? b.blockedId : b.blockerId))];
+    const rows = await prisma.experience.findMany({
+      where: input.role === 'hosted'
+        ? { hostId: me }
+        : {
+            requests: { some: { requesterId: me, status: { in: ['PENDING', 'APPROVED'] } } },
+            host: eligibleMemberWhere(context, context.email),
+            hostId: { notIn: blockedIds },
+            isActive: true,
+            status: { not: 'DRAFT' },
+          },
+      include: {
+        host: { select: { ...hostSelect, email: true } },
+        requests: { where: { requesterId: me }, select: { status: true }, take: 1 },
+      },
+      orderBy: input.role === 'hosted' ? { createdAt: 'desc' } : [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
     const eligible = await eligibleMemberIds(rows.map((r) => r.hostId), context, context.email);
     const visible = rows.filter((r) => r.hostId === me || eligible.has(r.hostId));
     const counts = await approvedCountsByExperience(visible.map((r) => r.id));
+    const pendingRows = input.role === 'hosted' && visible.length ? await prisma.experienceRequest.findMany({
+      where: {
+        experienceId: { in: visible.map((r) => r.id) }, status: 'PENDING',
+        requesterId: { notIn: blockedIds }, requester: eligibleMemberWhere(context, context.email),
+      },
+      select: { experienceId: true, requesterId: true },
+    }) : [];
+    const pendingEligible = await eligibleMemberIds(pendingRows.map((r) => r.requesterId), context, context.email);
+    const pendingCounts = new Map<string, number>();
+    for (const r of pendingRows) if (pendingEligible.has(r.requesterId)) pendingCounts.set(r.experienceId, (pendingCounts.get(r.experienceId) ?? 0) + 1);
     res.json({
-      experiences: visible.map((r) => ({
-        ...publicExperience(r),
-        host: shapeHost(r.host),
-        approvedCount: counts.get(r.id) ?? 0,
-      })),
+      requestStatusesIncluded: true,
+      experiences: visible.map(({ host, requests, ...r }) => {
+        const ownStatus = input.role === 'joined' ? requests[0]?.status : undefined;
+        const participant = r.hostId === me || ownStatus === 'APPROVED';
+        const upcoming = !!r.startsAt && r.startsAt > context.now && r.isActive && (r.status === 'OPEN' || r.status === 'FULL');
+        return {
+          ...publicExperience(r),
+          venue: participant ? r.venue : null,
+          logistics: participant ? r.logistics : null,
+          bookingUrl: participant ? r.bookingUrl : null,
+          host: shapeHost(host),
+          isDemo: isDemoAccount(host.email),
+          approvedCount: counts.get(r.id) ?? 0,
+          ...(ownStatus === 'PENDING' || ownStatus === 'APPROVED' ? { myRequestStatus: ownStatus } : {}),
+          ...(input.role === 'hosted' ? { pendingRequestCount: upcoming ? pendingCounts.get(r.id) ?? 0 : 0 } : {}),
+          seeAgainOpen: participant && r.isActive && r.status !== 'CANCELLED' && r.status !== 'DRAFT' && seeAgainWindow(r.startsAt, context.now, isSimulatedHost(host.email)).open,
+        };
+      }),
     });
   } catch (error) {
     next(error);

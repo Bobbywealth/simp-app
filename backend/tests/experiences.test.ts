@@ -562,3 +562,43 @@ describe('GET /experiences/:id', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('GET /experiences/mine status projection', () => {
+  it('includes only caller request status and redacts private fields for pending plans', async () => {
+    const host = (id: string) => ({ id, email: id+'@fixture.invalid', profile:{displayName:'Synthetic host',birthDate:new Date('1990-01-01')}, photos:[] });
+    prismaMock.experience.findMany.mockResolvedValue([
+      openExperience({id:'pending-plan',hostId:'host-1',host:host('host-1'),requests:[{status:'PENDING'}],venue:'Private venue',logistics:'Private details',bookingUrl:'https://example.invalid/private'}),
+      openExperience({id:'approved-plan',hostId:'host-2',host:host('host-2'),requests:[{status:'APPROVED'}],venue:'Approved venue',logistics:'Approved details'}),
+    ]);
+    prismaMock.experienceRequest.groupBy.mockResolvedValue([]);
+    prismaMock.block.findMany.mockResolvedValue([{blockerId:'user-1',blockedId:'blocked-host'}]);
+    const res = await request(app).get('/experiences/mine?role=joined');
+    expect(res.status).toBe(200);
+    expect(res.body.requestStatusesIncluded).toBe(true);
+    expect(res.body.experiences[0]).toMatchObject({myRequestStatus:'PENDING',venue:null,logistics:null,bookingUrl:null,seeAgainOpen:false});
+    expect(res.body.experiences[1]).toMatchObject({myRequestStatus:'APPROVED',venue:'Approved venue',logistics:'Approved details'});
+    expect(res.body.experiences[0]).not.toHaveProperty('requests');
+    expect(res.body.experiences[0].host).not.toHaveProperty('email');
+    expect(prismaMock.experience.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where:expect.objectContaining({requests:{some:{requesterId:'user-1',status:{in:['PENDING','APPROVED']}}},hostId:{notIn:['blocked-host']}}),
+      include:expect.objectContaining({requests:{where:{requesterId:'user-1'},select:{status:true},take:1}}),
+    }));
+  });
+
+  it('shows eligible own-host pending request count, but no follow-up for cancelled or upcoming plans', async () => {
+    const host = { id:'user-1',email:'user-1@fixture.invalid',profile:{displayName:'Synthetic host',birthDate:new Date('1990-01-01')},photos:[] };
+    prismaMock.experience.findMany.mockResolvedValue([
+      openExperience({id:'upcoming',hostId:'user-1',host,requests:[]}),
+      openExperience({id:'past',hostId:'user-1',host,requests:[],startsAt:new Date(Date.now()-4*3600_000)}),
+      openExperience({id:'cancelled',hostId:'user-1',host,requests:[],status:'CANCELLED',startsAt:new Date(Date.now()-4*3600_000)}),
+    ]);
+    prismaMock.experienceRequest.groupBy.mockResolvedValue([]);
+    prismaMock.experienceRequest.findMany.mockResolvedValue([{experienceId:'upcoming',requesterId:'guest-1'},{experienceId:'upcoming',requesterId:'guest-2'}]);
+    const res = await request(app).get('/experiences/mine?role=hosted');
+    expect(res.status).toBe(200);
+    expect(res.body.experiences[0]).toMatchObject({pendingRequestCount:2,seeAgainOpen:false});
+    expect(res.body.experiences[1]).toMatchObject({pendingRequestCount:0,seeAgainOpen:true});
+    expect(res.body.experiences[2]).toMatchObject({pendingRequestCount:0,seeAgainOpen:false});
+    expect(prismaMock.experienceRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({experienceId:{in:['upcoming','past','cancelled']},status:'PENDING'}),select:{experienceId:true,requesterId:true}}));
+  });
+});

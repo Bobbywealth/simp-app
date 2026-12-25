@@ -67,11 +67,7 @@ export default function Login() {
       });
       const meData = await me();
       setUser(meData);
-      if (result.isNewUser || !meData.profile || !meData.onboardingCompletedAt)
-        navigate("/profile-setup", { replace: true });
-      else if (!meData.emailVerified)
-        navigate("/verify-email-pending", { replace: true });
-      else navigate("/home", { replace: true });
+      navigate(loginDestination((location.state as { from?: string } | null)?.from, Boolean(!result.isNewUser && meData.profile && meData.onboardingCompletedAt), meData.emailVerified), { replace: true });
     } catch (e) {
       setError((e as Error).message || "Apple sign-in failed");
     } finally {

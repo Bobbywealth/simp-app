@@ -28,9 +28,10 @@ export const EXPERIENCE_CATEGORY_LABELS: Record<ExperienceCategory, string> = {
 };
 
 /** "Sat, Oct 24 · 7:30 PM EDT" — includes the viewer's timezone abbreviation. */
-export function formatExperienceDate(iso: string): string {
+export function formatExperienceDate(iso: string | null): string {
+  if (!iso) return 'Date not set';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  if (Number.isNaN(d.getTime())) return 'Date unavailable';
   const date = d.toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
@@ -61,6 +62,7 @@ export function formatExperiencePrice(
 }
 
 const STATUS_STYLES: Record<ExperienceStatus, string> = {
+  DRAFT: 'border-white/10 text-white/60 bg-white/[0.03]',
   OPEN: 'border-emerald-300 bg-emerald-50 text-emerald-800',
   FULL: 'border-sky-300 bg-sky-50 text-sky-800',
   CANCELLED: 'border-red-300 bg-red-50 text-red-800',

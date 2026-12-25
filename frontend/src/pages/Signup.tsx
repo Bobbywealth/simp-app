@@ -108,7 +108,7 @@ export default function Signup() {
       if (result.isNewUser || !meData.profile || !meData.onboardingCompletedAt) {
         navigate('/profile-setup', { replace: true });
       } else {
-        navigate('/home', { replace: true });
+        navigate(meData.emailVerified ? '/experiences' : '/verify-email-pending', { replace: true });
       }
     } catch (e) {
       haptics.heavy();

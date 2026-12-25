@@ -1,16 +1,5 @@
 import { apiFetch } from './client';
-import type { ReceivedNote, SwipeAction, SwipeResult } from '../types';
-
-export function createSwipe(input: {
-  swipedId: string;
-  action: SwipeAction;
-  note?: string | null;
-}) {
-  return apiFetch<SwipeResult>('/swipes', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
+import type { ReceivedNote } from '../types';
 
 export function getReceivedNotes() {
   return apiFetch<{ notes: ReceivedNote[] }>('/swipes/received-notes');

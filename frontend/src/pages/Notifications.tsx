@@ -88,6 +88,8 @@ export default function Notifications() {
         ),
       );
     }
+    // Historical old-style likes are retained as account history, not new discovery prompts.
+    if (notification.type === 'LIKE') return;
     const route = notification.data?.route;
     if (typeof route === 'string' && route.startsWith('/')) navigate(route);
     else if (notification.type === 'MATCH' && notification.entityId) navigate(`/matches/${notification.entityId}`);
@@ -162,8 +164,8 @@ export default function Notifications() {
                 <button type="button" onClick={() => void open(notification)} className={`flex w-full gap-3 rounded-2xl border p-4 text-left transition ${notification.readAt ? 'border-white/[0.06] bg-white/[0.025]' : 'border-gold-400/20 bg-gold-400/[0.06]'}`}>
                   <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${notification.readAt ? 'bg-white/15' : 'bg-gold-400'}`} />
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-white/90">{notification.title}</span>
-                    <span className="mt-1 block text-sm leading-snug text-white/60">{notification.body}</span>
+                    <span className="block text-sm font-semibold text-white/90">{notification.type === 'LIKE' ? 'Previous connection activity' : notification.title}</span>
+                    <span className="mt-1 block text-sm leading-snug text-white/60">{notification.type === 'LIKE' ? 'This is historical activity. New connections now start with shared plans.' : notification.body}</span>
                     <span className="mt-2 block text-[10px] uppercase tracking-[0.12em] text-white/60">{formatRelative(notification.createdAt)}</span>
                   </span>
                 </button>
