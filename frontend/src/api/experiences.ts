@@ -96,6 +96,7 @@ export interface ExperienceRequestItem {
 }
 
 export interface CreateExperienceInput {
+  requestId?: string;
   title: string;
   description?: string;
   category: ExperienceCategory;
@@ -107,6 +108,11 @@ export interface CreateExperienceInput {
   imageUrl?: string;
   venue?: string;
   logistics?: string;
+}
+
+export interface PublishCapabilities { minGuestCapacity: number; maxGuestCapacity: number; requestId: boolean }
+export function getPublishCapabilities() {
+  return apiFetch<PublishCapabilities>('/experiences/publish-capabilities');
 }
 
 export interface UpdateExperienceInput {
