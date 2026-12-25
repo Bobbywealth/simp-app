@@ -139,7 +139,7 @@ export async function startRecording(streamId: string): Promise<string | null> {
       // The stream ended while the provider was starting its recording.
       // Keep durable cleanup pending until room and all recording egresses
       // are confirmed stopped, even if cleanup previously ran.
-      await prisma.liveStream.updateMany({ where: { id: streamId, status: 'ENDED' }, data: { providerCleanupPending: true } });
+      await prisma.liveStream.updateMany({ where: { id: streamId, status: 'ENDED' }, data: { providerCleanupPending: true, providerCleanupRevision: { increment: 1 } } });
       await egressClient.stopEgress(egress.egressId);
       return null;
     }
