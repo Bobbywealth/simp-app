@@ -7,25 +7,36 @@
 #   SIMP_ANDROID_KEY_PASSWORD         — key password (PKCS12: same as store)
 # SENTRY_AUTH_TOKEN is optional — if set, source maps are uploaded to Sentry.
 #
-# Triggers: push to main touching frontend/, or manual dispatch from the Actions tab.
-# Output: signed SIMP-<version>.aab in the Actions artifacts, ready for Play Console.
-#
-# NOT included (yet): auto-upload to Google Play. That requires a service-account
-# JSON in PLAY_STORE_JSON_KEY plus the google-github-actions/auth action. Wire it
-# up once the first .aab is verified.
+# Manual artifact only; explicit marketing version and verified build floor.
+# No App Store or Google Play upload is performed.
 
 name: Android Build
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/android-build.yml'
+    inputs:
+      release_version:
+        description: 'Selected marketing version (three numeric parts, e.g. 1.0.0)'
+        required: true
+        type: string
+      release_build:
+        description: 'New build number (positive integer, greater than highest used)'
+        required: true
+        type: string
+      highest_used_build:
+        description: 'Highest verified store or allocated build number (at least 7)'
+        required: true
+        type: string
+
+concurrency:
+  group: native-android-release
+  cancel-in-progress: false
 
 env:
+  RELEASE_VERSION: ${{ inputs.release_version }}
+  RELEASE_BUILD: ${{ inputs.release_build }}
+  HIGHEST_USED_BUILD: ${{ inputs.highest_used_build }}
+  VITE_API_BASE_URL: https://simp-backend-b8nz.onrender.com
   APP_NAME: SIMP
   APPLICATION_ID: app.simp.client
 
@@ -44,6 +55,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Validate selected release version and build
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/main
+          python3 scripts/test-native-release.py
+          python3 scripts/native-release.py validate android
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -92,6 +110,9 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: npm run build
 
+      - name: Verify production API in built web bundle
+        run: python3 scripts/native-release.py verify-web android frontend/dist
+
       - name: cap sync Android
         working-directory: frontend
         run: npx cap sync android
@@ -107,23 +128,35 @@ jobs:
 
       - name: Bundle release .aab
         working-directory: frontend/android
-        run: ./gradlew bundleRelease --stacktrace
+        run: ./gradlew bundleRelease --stacktrace -PsimpReleaseVersion="$RELEASE_VERSION" -PsimpReleaseBuild="$RELEASE_BUILD"
 
-      - name: Verify .aab signature
+      - name: Verify signed AAB and actual base manifest
         working-directory: frontend/android
         run: |
+          set -euo pipefail
           AAB=app/build/outputs/bundle/release/app-release.aab
-          ls -la "$AAB"
-          sha256sum "$AAB"
-          # Confirm it's a valid Android App Bundle (zip with manifest)
-          unzip -l "$AAB" | head -10
-          # Confirm signature via apksigner v2/v3 (apksigner ships with build-tools)
-          apksigner verify --verbose --print-certs "$AAB" 2>&1 | head -20
+          test -f "$AAB"
+          # AABs use JAR signing rather than APK-specific apksigner.
+          keytool -exportcert -alias "$SIMP_ANDROID_KEY_ALIAS" -keystore "$SIMP_ANDROID_KEYSTORE_FILE" -storepass:env SIMP_ANDROID_KEYSTORE_PASSWORD -file "$RUNNER_TEMP/release-cert.der"
+          keytool -importcert -noprompt -alias release -file "$RUNNER_TEMP/release-cert.der" -keystore "$RUNNER_TEMP/release-trust.p12" -storetype PKCS12 -storepass release-verification-only
+          jarsigner -verify -strict -keystore "$RUNNER_TEMP/release-trust.p12" -storepass release-verification-only "$AAB" release
+          # Official bundletool release and independently pinned asset digest.
+          curl --fail --location --silent --show-error --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$RUNNER_TEMP/bundletool.jar"
+          echo "378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584  $RUNNER_TEMP/bundletool.jar" | sha256sum --check --strict
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$AAB"
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="$AAB" --module=base > "$RUNNER_TEMP/aab-manifest.xml"
+          python3 ../../scripts/native-release.py verify-aab android "$AAB" "$RUNNER_TEMP/aab-manifest.xml" app/build/outputs/bundle/release/release-receipt.json
 
       - name: Upload .aab artifact
         uses: actions/upload-artifact@v4
         with:
-          name: simp-release-aab
-          path: frontend/android/app/build/outputs/bundle/release/app-release.aab
+          name: simp-android-${{ inputs.release_version }}-build-${{ inputs.release_build }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            frontend/android/app/build/outputs/bundle/release/app-release.aab
+            frontend/android/app/build/outputs/bundle/release/release-receipt.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Cleanup release keystore
+        if: always()
+        run: rm -f "$SIMP_ANDROID_KEYSTORE_FILE" "$RUNNER_TEMP/release-cert.der" "$RUNNER_TEMP/release-trust.p12"
