@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { blockUser, reportUser, REPORT_REASONS, type ReportReason } from '../api/moderation';
@@ -12,12 +12,22 @@ import { unmatch } from '../api/matches';
 import type { ConversationDetail, Message } from '../types';
 import { useAuth } from '../store/auth';
 import { getRealtimeSocket } from '../lib/realtime';
-import { track, trackMilestone } from '../api/analytics';
+import { track } from '../api/analytics';
+import { ApiError } from '../api/client';
+import { memberGateEpoch, useMemberGate } from '../store/memberGate';
+
+const CLOSED_MESSAGE = 'This conversation is no longer available.';
 
 export default function Conversation() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const userId = useAuth((state) => state.user?.id);
+  const epoch = useMemberGate(state => state.epoch);
+  if (!id || !userId) return <p role="alert">{CLOSED_MESSAGE}</p>;
+  return <ScopedConversation key={JSON.stringify([id, userId, epoch])} id={id} userId={userId} epoch={epoch} />;
+}
+
+function ScopedConversation({ id, userId, epoch }: { id: string; userId: string; epoch: number }) {
+  const navigate = useNavigate();
   const [conversation, setConversation] = useState<ConversationDetail | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,7 +60,38 @@ export default function Conversation() {
   const typingTimerRef = useRef<number | null>(null);
   const shouldStickRef = useRef(true);
 
-  const mergeMessage = (message: Message) => {
+  const active = useRef(true);
+  const closed = useRef(false);
+  const refreshing = useRef(false);
+  const sendInFlight = useRef(false);
+  const lastRead = useRef<string | null>(null);
+  const retry = useRef<{ body: string; clientId: string } | null>(null);
+  const otherId = useRef<string | null>(null);
+  const current = useCallback(() => active.current && !closed.current && useAuth.getState().user?.id === userId && memberGateEpoch() === epoch, [userId, epoch]);
+  const closeChat = useCallback(() => {
+    if (!current()) return;
+    closed.current = true;
+    setConversation(null); setMessages([]); setComposer(''); setLoading(false);
+    setNextCursor(null); setHasMore(false); setLoadingOlder(false); setSending(false);
+    setShowActions(false); setShowReport(false); setActionStatus(null); setTyping(false); setOnline(false);
+    retry.current = null; setError(CLOSED_MESSAGE);
+  }, [current]);
+  const handleError = useCallback((value: unknown) => {
+    if (!current()) return;
+    if (value instanceof ApiError && [401, 403, 404, 451].includes(value.status ?? 0)) closeChat();
+    else setError((value as Error).message);
+  }, [current, closeChat]);
+  const markRead = useCallback((history: Message[]) => {
+    const latest = [...history].reverse().find(m => m.senderId !== userId);
+    if (!current() || !latest || latest.id === lastRead.current) return;
+    lastRead.current = latest.id;
+    void markConversationRead(id, latest.id).catch(value => {
+      if (lastRead.current === latest.id) lastRead.current = null;
+      if (value instanceof ApiError && [401, 403, 404, 451].includes(value.status ?? 0)) closeChat();
+    });
+  }, [id, userId, current, closeChat]);
+  const mergeMessage = useCallback((message: Message) => {
+    if (!current()) return;
     setMessages((current) => {
       const withoutOptimistic = current.filter(
         (item) => item.id !== message.id && (!message.clientId || item.clientId !== message.clientId),
@@ -59,10 +100,10 @@ export default function Conversation() {
         (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
       );
     });
-  };
+  }, [current]);
 
   useEffect(() => {
-    if (!id || !userId) return;
+    active.current = true;
     let cancelled = false;
     setTyping(false);
     setOnline(false);
@@ -70,91 +111,93 @@ export default function Conversation() {
       setLoading(true);
       try {
         const [detail, history] = await Promise.all([getConversation(id), getMessages(id)]);
-        if (cancelled) return;
+        if (cancelled || !current()) return;
+        otherId.current = detail.otherUser.userId;
         setConversation(detail);
         setMessages(history.messages);
         setNextCursor(history.nextCursor);
         setHasMore(history.hasMore);
-        const latestIncoming = [...history.messages].reverse().find((message) => message.senderId !== userId);
-        if (latestIncoming) await markConversationRead(id, latestIncoming.id).catch(() => undefined);
+        markRead(history.messages);
         window.requestAnimationFrame(() => scrollToBottom(false));
       } catch (value) {
-        if (!cancelled) setError((value as Error).message);
+        if (!cancelled) handleError(value);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && current()) setLoading(false);
       }
     };
     void load();
     return () => {
-      cancelled = true;
+      cancelled = true; active.current = false;
     };
-  }, [id, userId]);
+  }, [id, userId, current, markRead, handleError]);
+
+  const refreshNewest = useCallback(async () => {
+    if (!current() || loading || !conversation || refreshing.current) return;
+    refreshing.current = true;
+    try {
+      const history = await getMessages(id);
+      if (!current()) return;
+      history.messages.forEach(mergeMessage);
+      markRead(history.messages);
+      if (shouldStickRef.current) window.requestAnimationFrame(() => scrollToBottom(false));
+    } catch (value) { handleError(value); }
+    finally { refreshing.current = false; }
+  }, [current, loading, conversation, id, mergeMessage, markRead, handleError]);
 
   useEffect(() => {
-    if (!id || !userId) return;
+    if (!current() || loading || !conversation) return;
     const socket = getRealtimeSocket();
-    const join = () => socket.emit('conversation:join', { conversationId: id });
+    const join = () => { if (current()) { socket.emit('conversation:join', { conversationId: id }); void refreshNewest(); } };
     join();
     socket.on('connect', join);
 
     const onJoined = (payload: { conversationId: string; otherOnline: boolean }) => {
-      if (payload.conversationId === id) setOnline(payload.otherOnline);
+      if (current() && payload.conversationId === id) setOnline(payload.otherOnline);
     };
-    const onNew = (message: Message) => {
-      if (message.conversationId !== id) return;
-      mergeMessage(message);
-      if (message.senderId !== userId) {
-        void markConversationRead(id, message.id).catch(() => undefined);
-      }
-      if (shouldStickRef.current || message.senderId === userId) {
-        window.requestAnimationFrame(() => scrollToBottom(true));
-      }
+    // A realtime message is an invalidation signal, not evidence of access.
+    const onNew = (message: { conversationId?: string }) => {
+      if (message?.conversationId === id) void refreshNewest();
     };
-    const onSent = (message: Message) => {
-      if (message.conversationId === id) mergeMessage(message);
-    };
-    const onError = (payload: { clientId?: string; message?: string }) => {
-      if (payload.clientId) {
-        setMessages((current) => current.filter((message) => message.clientId !== payload.clientId));
-      }
-      setError(payload.message ?? 'Message could not be sent.');
-      setSending(false);
-    };
+    const onSent = onNew;
     const onDelivered = (payload: { conversationId: string; at: string; throughMessageId?: string }) => {
-      if (payload.conversationId !== id) return;
+      if (!current() || payload.conversationId !== id) return;
       setMessages((current) => applyReceipt(current, payload.throughMessageId, { deliveredAt: payload.at }));
     };
     const onRead = (payload: { conversationId: string; at: string; throughMessageId?: string }) => {
-      if (payload.conversationId !== id) return;
+      if (!current() || payload.conversationId !== id) return;
       setMessages((current) =>
         applyReceipt(current, payload.throughMessageId, { deliveredAt: payload.at, readAt: payload.at }),
       );
     };
     const onTypingStart = (payload: { conversationId: string; userId: string }) => {
-      if (payload.conversationId === id && payload.userId !== userId) setTyping(true);
+      if (current() && payload.conversationId === id && payload.userId !== userId) setTyping(true);
     };
     const onTypingStop = (payload: { conversationId: string; userId: string }) => {
-      if (payload.conversationId === id && payload.userId !== userId) setTyping(false);
+      if (current() && payload.conversationId === id && payload.userId !== userId) setTyping(false);
     };
     const onPresence = (payload: { userId: string; online: boolean }) => {
-      if (payload.userId === conversation?.otherUser.userId) {
+      if (current() && payload.userId === otherId.current) {
         setOnline(payload.online);
       }
     };
     const onDeleted = (payload: { conversationId: string; messageId: string; deletedAt: string }) => {
-      if (payload.conversationId !== id) return;
+      if (!current() || payload.conversationId !== id) return;
       setMessages((current) =>
         current.map((message) =>
           message.id === payload.messageId ? { ...message, body: '', deletedAt: payload.deletedAt } : message,
         ),
       );
     };
-    const onBlocked = () => navigate('/messages', { replace: true });
+    const onBlocked = (payload: { userId?: string; byUserId?: string }) => {
+      if (otherId.current && (payload?.userId === otherId.current || payload?.byUserId === otherId.current)) closeChat();
+    };
+    const timer = window.setInterval(() => void refreshNewest(), 10_000);
+    const onFocus = () => void refreshNewest();
+    window.addEventListener('focus', onFocus);
 
     socket.on('conversation:joined', onJoined);
     socket.on('message:new', onNew);
     socket.on('message:sent', onSent);
-    socket.on('message:error', onError);
     socket.on('message:delivered', onDelivered);
     socket.on('message:read', onRead);
     socket.on('typing:start', onTypingStart);
@@ -164,12 +207,12 @@ export default function Conversation() {
     socket.on('safety:block', onBlocked);
 
     return () => {
+      window.clearInterval(timer); window.removeEventListener('focus', onFocus);
       socket.off('connect', join);
       socket.emit('conversation:leave', { conversationId: id });
       socket.off('conversation:joined', onJoined);
       socket.off('message:new', onNew);
       socket.off('message:sent', onSent);
-      socket.off('message:error', onError);
       socket.off('message:delivered', onDelivered);
       socket.off('message:read', onRead);
       socket.off('typing:start', onTypingStart);
@@ -179,7 +222,7 @@ export default function Conversation() {
       socket.off('safety:block', onBlocked);
       if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
     };
-  }, [id, userId, conversation?.otherUser.userId, navigate]);
+  }, [id, userId, conversation, loading, current, closeChat, refreshNewest]);
 
   function scrollToBottom(smooth: boolean) {
     const scroller = scrollerRef.current;
@@ -187,12 +230,13 @@ export default function Conversation() {
   }
 
   async function loadOlder() {
-    if (!id || !nextCursor || loadingOlder) return;
+    if (!current() || !nextCursor || loadingOlder) return;
     const scroller = scrollerRef.current;
     const previousHeight = scroller?.scrollHeight ?? 0;
     setLoadingOlder(true);
     try {
       const response = await getMessages(id, nextCursor);
+      if (!current()) return;
       setMessages((current) => {
         const ids = new Set(current.map((message) => message.id));
         return [...response.messages.filter((message) => !ids.has(message.id)), ...current];
@@ -203,28 +247,31 @@ export default function Conversation() {
         if (scroller) scroller.scrollTop = scroller.scrollHeight - previousHeight;
       });
     } catch (value) {
-      setError((value as Error).message);
+      handleError(value);
     } finally {
-      setLoadingOlder(false);
+      if (current()) setLoadingOlder(false);
     }
   }
 
   function handleComposerChange(value: string) {
+    if (!current()) return;
     setComposer(value);
-    if (!id) return;
+    if (retry.current && retry.current.body !== value.trim()) retry.current = null;
     const socket = getRealtimeSocket();
     socket.emit('typing:start', { conversationId: id });
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
     typingTimerRef.current = window.setTimeout(() => {
-      socket.emit('typing:stop', { conversationId: id });
+      if (current()) socket.emit('typing:stop', { conversationId: id });
     }, 1_200);
   }
 
   async function handleSend(event: FormEvent) {
     event.preventDefault();
     const body = composer.trim();
-    if (!id || !userId || !body || sending) return;
-    const clientId = crypto.randomUUID();
+    if (!current() || !body || sendInFlight.current) return;
+    sendInFlight.current = true;
+    const clientId = retry.current?.body === body ? retry.current.clientId : crypto.randomUUID();
+    retry.current = { body, clientId };
     const optimistic: Message = {
       id: `pending:${clientId}`,
       conversationId: id,
@@ -247,44 +294,49 @@ export default function Conversation() {
     socket.emit('typing:stop', { conversationId: id });
     try {
       // Persist with an acknowledged, idempotent request. Socket events keep both views live.
-      mergeMessage(await sendMessageRest(id, body, clientId));
+      const sent = await sendMessageRest(id, body, clientId);
+      if (!current()) return;
+      retry.current = null; mergeMessage(sent);
     } catch (value) {
+      if (!current()) return;
       setMessages((current) => current.filter((message) => message.clientId !== clientId));
       setComposer(current => current || body);
-      setError((value as Error).message);
+      handleError(value);
     } finally {
-      setSending(false);
+      sendInFlight.current = false;
+      if (current()) setSending(false);
     }
   }
 
   async function handleReport() {
-    if (!conversation) return;
+    if (!current() || !conversation) return;
     try {
       await reportUser(conversation.otherUser.userId, reportReason);
+      if (!current()) return;
       setActionStatus('Report submitted. Our safety team will review it.');
       setShowReport(false);
     } catch (value) {
-      setError((value as Error).message);
+      handleError(value);
     }
   }
 
   async function handleBlock() {
-    if (!conversation) return;
+    if (!current() || !conversation) return;
     try {
       await blockUser(conversation.otherUser.userId);
-      navigate('/messages', { replace: true });
+      if (current()) { closeChat(); navigate('/messages', { replace: true }); }
     } catch (value) {
-      setError((value as Error).message);
+      handleError(value);
     }
   }
 
   async function handleUnmatch() {
-    if (!conversation) return;
+    if (!current() || !conversation) return;
     try {
       await unmatch(conversation.matchId);
-      navigate('/matches', { replace: true });
+      if (current()) { closeChat(); navigate('/matches', { replace: true }); }
     } catch (value) {
-      setError((value as Error).message);
+      handleError(value);
     }
   }
 
@@ -293,7 +345,7 @@ export default function Conversation() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-ink-950 px-6 text-center text-white">
         <div>
-          <p className="text-sm text-white/60">{error ?? 'Conversation unavailable.'}</p>
+          <p role="alert" className="text-sm text-white/60">{error ?? 'Conversation unavailable.'}</p>
           <button type="button" onClick={() => navigate('/messages')} className="btn-gold-outline mt-5 px-5 py-2 text-xs uppercase tracking-[0.18em]">Back to messages</button>
         </div>
       </div>
@@ -340,12 +392,12 @@ export default function Conversation() {
             </button>
           )}
           <div className="mb-8 mx-auto max-w-md border-y border-gold-400/25 py-5 text-center">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-gold-300">You matched</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-gold-300">Your conversation</p>
             <h2 className="display-heading mt-1 text-2xl font-light text-white">
               Say something only {conversation.otherUser.displayName.split(' ')[0]} would notice.
             </h2>
             <p className="mt-2 text-[11px] leading-relaxed text-white/60">
-              A shared yes brought you here. Notice something specific, ask a real question, and leave room for a reply.
+              Use this space to coordinate a plan or get to know each other. Keep it respectful, and leave room for a reply.
             </p>
           </div>
           <p className="mb-6 text-center text-[10px] leading-relaxed text-white/60">
