@@ -976,6 +976,8 @@ test("the sample host always sees a tester again, so a match forms", async () =>
 function chatFixture(overrides = {}) {
   const state = { messages: [], emitted: [], senderQuery: null };
   const prisma = {
+    $transaction: async (callback) => callback(prisma),
+    $queryRaw: async () => [],
     experience: { findUnique: async () => overrides.missing ? null : { id: "exp1", hostId: "host1", title: "Dinner", isActive: true, status: overrides.status ?? "OPEN" } },
     experienceRequest: {
       findFirst: async () => (overrides.approved ? { id: "r1" } : null),
@@ -1006,7 +1008,7 @@ function chatFixture(overrides = {}) {
     "../middleware/member-eligibility.js": eligibility.middleware,
     "../middleware/auth.js": auth,
     "../utils/errors.js": errors,
-    "../sockets/realtime.js": { getRealtimeServer: () => ({ to: (room) => ({ emit: (event) => state.emitted.push([room, event]) }) }) },
+    "../sockets/realtime.js": { getRealtimeServer: () => ({ to: (room) => ({ emit: (event, payload) => state.emitted.push([room, event, payload]) }) }) },
   });
   const app = express();
   app.use(express.json());
@@ -1028,6 +1030,7 @@ test("approved guests can post, and everyone else on the plan is notified in rea
   assert.equal(r.body.message.mine, true);
   const rooms = f.state.emitted.map((e) => e[0]).sort();
   assert.deepEqual(rooms, ["user:guest2", "user:host1"]);
+  assert.ok(f.state.emitted.every((e) => e[1] === "plan:changed" && JSON.stringify(e[2]) === JSON.stringify({ experienceId: "exp1" })));
 });
 test("plan chat sender cards require approved, public-only photos on reads and writes", async () => {
   const f = chatFixture({ approved: true, rows: [{ id: "pm1", senderId: "host1", body: "hello", createdAt: new Date() }] });
