@@ -580,8 +580,16 @@ test("tampered token is rejected", () =>
   ));
 test("refresh cookie TTL matches 30 day setting", () =>
   assert.equal(jwtUtils.refreshTtlMs(), 30 * 86400000));
+const publicPhotoPolicy = source("backend/src/services/photo-visibility.ts");
+const expectedPublicPhotoWhere = {
+  status: "APPROVED",
+  NOT: { OR: [
+    { url: { contains: "/image/private/" } },
+    { url: { contains: "/image/authenticated/" } },
+  ] },
+};
 function experiencesFixture(overrides = {}) {
-  const state = { created: [], listQuery: null, matchesCreated: [], seeAgain: [], planMessages: [] };
+  const state = { created: [], listQuery: null, detailQuery: null, planUsersQuery: null, matchesCreated: [], seeAgain: [], planMessages: [] };
   const host = {
     id: "host1",
     email: overrides.hostEmail,
@@ -607,7 +615,7 @@ function experiencesFixture(overrides = {}) {
         ...(overrides.user ?? { status: "ACTIVE", emailVerified: true }),
         email: where?.id === "host1" ? overrides.hostEmail : overrides.viewerEmail,
       }),
-      findMany: async () => overrides.planUsers ?? [],
+      findMany: async (query) => { state.planUsersQuery = query; return overrides.planUsers ?? []; },
     },
     profile: {
       findMany: async () => [],
@@ -650,7 +658,7 @@ function experiencesFixture(overrides = {}) {
         state.listQuery = query;
         return [experience];
       },
-      findUnique: async () => (overrides.missing ? null : experience),
+      findUnique: async (query) => { state.detailQuery = query; return overrides.missing ? null : experience; },
       create: async ({ data }) => {
         state.created.push(data);
         return { id: "new1", ...data };
@@ -688,9 +696,7 @@ function experiencesFixture(overrides = {}) {
       "../services/notification.service.js": { notify: async () => ({}) },
       "../sockets/realtime.js": { getRealtimeServer: () => null },
       "../utils/demo-accounts.js": source("backend/src/utils/demo-accounts.ts"),
-      "../services/photo-visibility.js": source("backend/src/services/photo-visibility.ts", {
-        "../config/env.js": { env: { PHOTO_REQUIRE_APPROVAL: true } },
-      }),
+      "../services/photo-visibility.js": publicPhotoPolicy,
     },
   );
   const app = express();
@@ -759,6 +765,17 @@ test("browse does not expose private venue or logistics", async () => {
   assert.equal(r.body.experiences[0].venue, null);
   assert.equal(r.body.experiences[0].logistics, null);
   assert.deepEqual(f.state.listQuery.where.host.AND[0], { status: "ACTIVE" });
+});
+test("experience browse requires approved, public-only host photos", async () => {
+  const f = experiencesFixture();
+  assert.equal((await request(f.app).get("/experiences")).status, 200);
+  assert.deepEqual(f.state.listQuery.include.host.select.photos.where, expectedPublicPhotoWhere);
+});
+test("experience detail and participant cards require approved, public-only photos", async () => {
+  const f = experiencesFixture({ myRequest: { id: "r1", status: "APPROVED" }, planUsers: [{ id: "host1", profile: { displayName: "Host", birthDate: new Date("1990-01-01") }, photos: [] }] });
+  assert.equal((await request(f.app).get("/experiences/exp1")).status, 200);
+  assert.deepEqual(f.state.detailQuery.include.host.select.photos.where, expectedPublicPhotoWhere);
+  assert.deepEqual(f.state.planUsersQuery.select.photos.where, expectedPublicPhotoWhere);
 });
 test("browse separates real members from sample plans", async () => {
   const real = experiencesFixture({ viewerEmail: "member@example.com" });
@@ -862,7 +879,7 @@ test("the sample host always sees a tester again, so a match forms", async () =>
   assert.equal(f.state.matchesCreated[0].kind, "MUTUAL");
 });
 function chatFixture(overrides = {}) {
-  const state = { messages: [], emitted: [] };
+  const state = { messages: [], emitted: [], senderQuery: null };
   const prisma = {
     experience: { findUnique: async () => overrides.missing ? null : { id: "exp1", hostId: "host1", title: "Dinner", isActive: true, status: overrides.status ?? "OPEN" } },
     experienceRequest: {
@@ -870,7 +887,7 @@ function chatFixture(overrides = {}) {
       findMany: async () => [{ requesterId: "guest1" }, { requesterId: "guest2" }],
     },
     block: { findMany: async () => overrides.blocks ?? [] },
-    user: { findMany: async () => [{ id: "host1", profile: { displayName: "Host" }, photos: [] }, { id: "guest1", profile: { displayName: "Guest" }, photos: [] }] },
+    user: { findMany: async (query) => { state.senderQuery = query; return [{ id: "host1", profile: { displayName: "Host" }, photos: [] }, { id: "guest1", profile: { displayName: "Guest" }, photos: [] }]; } },
     planMessage: {
       findMany: async (query) => { state.query = query; return overrides.rows ?? []; },
       create: async ({ data }) => { const m = { id: "pm" + (state.messages.length + 1), createdAt: new Date(), ...data }; state.messages.push(m); return m; },
@@ -879,6 +896,7 @@ function chatFixture(overrides = {}) {
   const auth = { requireAuth: (req, _res, next) => { req.userId = overrides.userId ?? "guest1"; next(); } };
   const { planChatRouter } = source("backend/src/routes/plan-chat.routes.ts", {
     "../config/db.js": { prisma },
+    "../services/photo-visibility.js": publicPhotoPolicy,
     "../middleware/auth.js": auth,
     "../utils/errors.js": errors,
     "../sockets/realtime.js": { getRealtimeServer: () => ({ to: (room) => ({ emit: (event) => state.emitted.push([room, event]) }) }) },
@@ -903,6 +921,14 @@ test("approved guests can post, and everyone else on the plan is notified in rea
   assert.equal(r.body.message.mine, true);
   const rooms = f.state.emitted.map((e) => e[0]).sort();
   assert.deepEqual(rooms, ["user:guest2", "user:host1"]);
+});
+test("plan chat sender cards require approved, public-only photos on reads and writes", async () => {
+  const f = chatFixture({ approved: true, rows: [{ id: "pm1", senderId: "host1", body: "hello", createdAt: new Date() }] });
+  assert.equal((await request(f.app).get("/experiences/exp1/chat")).status, 200);
+  assert.deepEqual(f.state.senderQuery.select.photos.where, expectedPublicPhotoWhere);
+  f.state.senderQuery = null;
+  assert.equal((await request(f.app).post("/experiences/exp1/chat").send({ body: "hello" })).status, 201);
+  assert.deepEqual(f.state.senderQuery.select.photos.where, expectedPublicPhotoWhere);
 });
 test("plan chat rejects empty and oversize messages", async () => {
   const f = chatFixture({ approved: true });
