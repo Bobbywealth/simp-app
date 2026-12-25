@@ -3,6 +3,7 @@ import type { UserResponse } from '../types';
 import { ApiError, getAccessToken, loadTokens, refreshAccessToken, setTokens } from '../api/client';
 import { logout as apiLogout, me } from '../api/auth';
 import { memberGateEpoch } from './memberGate';
+import { clearNativePushSession } from '../capacitor';
 import { setSentryUser } from '../lib/sentry';
 
 interface AuthState {
@@ -10,6 +11,7 @@ interface AuthState {
   loading: boolean;
   ready: boolean;
   initialized: boolean;
+  loggingOut: boolean;
   setUser: (user: UserResponse | null) => void;
   initialize: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -21,8 +23,11 @@ export const useAuth = create<AuthState>((set, get) => ({
   loading: false,
   ready: false,
   initialized: false,
+  loggingOut: false,
 
   setUser: (user) => {
+    const previous = get().user;
+    if (previous && previous.id !== user?.id) void clearNativePushSession();
     setSentryUser(user?.id ?? null);
     set({ user, ready: true });
   },
@@ -33,6 +38,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     try {
       await loadTokens();
       if (!getAccessToken() && !(await refreshAccessToken())) {
+        void clearNativePushSession();
         set({ user: null, ready: true });
         return;
       }
@@ -58,6 +64,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     } catch (error) {
       if (epoch !== memberGateEpoch()) return;
       if (error instanceof ApiError && error.status === 401) {
+        void clearNativePushSession();
         setSentryUser(null);
         set({ user: null });
       }
@@ -65,8 +72,15 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
-    await apiLogout().catch(() => setTokens(null, null));
-    setSentryUser(null);
-    set({ user: null, ready: true });
+    if (get().loggingOut) return;
+    set({ loggingOut: true });
+    // Invalidate registration callbacks synchronously before revoking the session.
+    void clearNativePushSession();
+    try {
+      await apiLogout().catch(() => setTokens(null, null));
+    } finally {
+      setSentryUser(null);
+      set({ user: null, ready: true, loggingOut: false });
+    }
   },
 }));
